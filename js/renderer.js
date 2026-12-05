@@ -112,6 +112,75 @@ class IsoRenderer {
     return { x: Math.floor(g.x + 0.5), y: Math.floor(g.y + 0.5) };
   }
 
+  isBusinessTileHighlighted(tile) {
+    if (!tile || !tile.building) return false;
+    const b = tile.building;
+    const isBiz = b.category === 'zones' && (b.zoneType === 'comm' || b.zoneType === 'ind');
+    if (!isBiz) return false;
+    if (this.activeOverlay === 'biz_upgradable') {
+      return Boolean(b.ownedByPlayer && Math.max(1, b.level || 1) < 4);
+    }
+    if (this.activeOverlay === 'biz_owned') {
+      return Boolean(b.ownedByPlayer);
+    }
+    // Default ('none' = "For Sale"): only unowned sellable (comm/ind) buildings are visible
+    return !b.ownedByPlayer;
+  }
+
+  canAffordBusinessTile(tile) {
+    const info = this.world.getBusinessPropertyInfo(tile);
+    if (!info) return false;
+    const cash = this.world.businessMoney || 0;
+    const availCredit = this.world.businessStats?.availableCredit ?? Infinity;
+    const canFinance = cash >= info.downPayment && info.loanPrincipal <= availCredit;
+    const canBuyCash = cash >= info.buyCost;
+    return canFinance || canBuyCash;
+  }
+
+  getBuildingVisualHeight(tile) {
+    if (!tile || !tile.building) return 0;
+    const b = tile.building;
+    const lvl = b.level || 1;
+    if (b.category === 'zones') {
+      if (lvl === 0) return 12;
+      if (b.zoneType === 'res') return lvl === 1 ? 12 : lvl === 2 ? 26 : lvl === 3 ? 48 : 86;
+      if (b.zoneType === 'comm') return lvl === 1 ? 15 : lvl === 2 ? 30 : lvl === 3 ? 58 : 104;
+      if (b.zoneType === 'ind') return lvl === 1 ? 14 : lvl === 2 ? 24 : lvl === 3 ? 34 : 54;
+    }
+    if ((b.size || 1) >= 5) return 52;
+    if ((b.size || 1) === 2) return 46;
+    if (['hospital', 'nuclear_plant', 'coal_plant', 'police', 'scrubber'].includes(b.id)) return 32;
+    if (b.category === 'roads') return 4;
+    return 22;
+  }
+
+  // Picks a building by its 3D extruded screen bounds (front-to-back) so clicking tall roofs/towers selects that exact building
+  pickTileAtScreen(sx, sy) {
+    const wx = (sx - this.canvas.width * 0.5) / this.zoom - this.camX;
+    const wy = (sy - this.canvas.height * 0.5) / this.zoom - this.camY;
+    const ordered = this.getSortedTiles();
+    const hw = this.tileW * 0.5;
+    const hh = this.tileH * 0.5;
+
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const { x, y } = ordered[i];
+      const tile = this.world.grid[y][x];
+      if (!tile || !tile.building || tile.building.category === 'roads') continue;
+      const h = this.getBuildingVisualHeight(tile);
+      if (h <= 6) continue;
+      const iso = this.gridToIso(x, y);
+      if (
+        wx >= iso.x - hw * 0.88 &&
+        wx <= iso.x + hw * 0.88 &&
+        wy >= iso.y - h - hh * 0.55 &&
+        wy <= iso.y + hh * 0.65
+      ) {
+        return { x, y };
+      }
+    }
+    return this.screenToGrid(sx, sy);
+  }
+
   render(dt) {
     this.time += dt;
     const ctx = this.ctx;
@@ -165,9 +234,9 @@ class IsoRenderer {
       const tile = this.world.grid[y][x];
 
       if (tile.terrain === 'forest' && !tile.building) {
-        if (isFilteredOverlay) {
+        if (isFilteredOverlay || this.world.playerRole === 'businessman') {
           ctx.save();
-          ctx.globalAlpha = 0.2;
+          ctx.globalAlpha = 0.18;
           this.drawHoloForest(ctx, tile, iso.x, iso.y);
           ctx.restore();
         } else {
@@ -200,7 +269,13 @@ class IsoRenderer {
     }
 
     // 5. Render Power Line Catenary Wires & Tier-4 Ring Skybridges/Crowns
-    if (isPowerView) {
+    if (this.world.playerRole === 'businessman') {
+      ctx.save();
+      ctx.globalAlpha = 0.18;
+      this.drawPowerWires(ctx);
+      this.drawTier4RingCrowns(ctx);
+      ctx.restore();
+    } else if (isPowerView) {
       this.drawPowerWires(ctx);
       ctx.save();
       ctx.globalAlpha = 0.2;
@@ -308,15 +383,32 @@ class IsoRenderer {
         ctx.fillStyle = tile.building.level === 0 ? 'rgba(251, 191, 36, 0.42)' : 'rgba(245, 158, 11, 0.24)';
         ctx.strokeStyle = '#fbbf24';
       }
-      ctx.fill();
-      ctx.lineWidth = tile.building.ownedByPlayer ? 2.6 : 1.4;
-      if (tile.building.ownedByPlayer) {
-        ctx.strokeStyle = tile.building.businessEthics === 'corrupt' ? '#f43f5e' : '#10b981';
-      } else if (tile.building.isHomeResidence && this.world.playerRole === 'businessman') {
-        ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = 2.4;
+      if (this.world.playerRole === 'businessman') {
+        const isActiveBM = this.isBusinessTileHighlighted(tile);
+        ctx.save();
+        ctx.globalAlpha = isActiveBM ? 1.0 : 0.20;
+        ctx.fill();
+        ctx.lineWidth = isActiveBM ? 2.6 : 1.0;
+        if (isActiveBM) {
+          if (this.activeOverlay === 'biz_upgradable') {
+            ctx.strokeStyle = '#fb923c';
+          } else if (this.activeOverlay === 'biz_owned') {
+            ctx.strokeStyle = tile.building.businessEthics === 'corrupt' ? '#c084fc' : '#4ade80';
+          } else {
+            // For Sale ('none'): white if affordable, red if too poor
+            ctx.strokeStyle = this.canAffordBusinessTile(tile) ? '#ffffff' : '#ef4444';
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.fill();
+        ctx.lineWidth = tile.building.ownedByPlayer ? 2.6 : 1.4;
+        if (tile.building.ownedByPlayer) {
+          ctx.strokeStyle = tile.building.businessEthics === 'corrupt' ? '#a855f7' : '#10b981';
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
     } else if (tile.building && (tile.building.size || 1) > 1) {
       // Multi-tile (2x2 Civic / Education or 5x5 Special Project Stadium) foundation pad
       const toolDef = CONFIG.TOOLS[tile.building.id];
@@ -328,8 +420,8 @@ class IsoRenderer {
       ctx.stroke();
     }
 
-    // Active Data Overlay Heatmap
-    if (this.activeOverlay !== 'none') {
+    // Active Data Overlay Heatmap (also active on 'none' for Business Man so 'For Sale' highlights render)
+    if (this.activeOverlay !== 'none' || this.world.playerRole === 'businessman') {
       const ovColor = this.getOverlayTileColor(tile, this.activeOverlay);
       if (ovColor) {
         this.drawDiamond(ctx, cx, cy, hw - 1, hh - 0.5);
@@ -412,47 +504,32 @@ class IsoRenderer {
   }
 
   getOverlayTileColor(tile, overlay) {
-    // Business Man Investment Overlays
+    // Business Man Investment Overlays (3 focused lenses):
+    // 1. 'none' ("For Sale"): bright white if affordable (20% down or cash), bright red if too poor
+    // 2. 'biz_upgradable' ("Upgradable"): bright orange on owned properties with level < 4
+    // 3. 'biz_owned' ("Owned"): bright green (Good) / purple (Corrupt) on all owned properties
     if (this.world.playerRole === 'businessman') {
       const b = tile.building;
       const isBiz = b && b.category === 'zones' && (b.zoneType === 'comm' || b.zoneType === 'ind');
+      if (!isBiz) return null;
+
       if (overlay === 'none') {
-        if (!isBiz) return null;
-        if (b.ownedByPlayer) {
-          return b.businessEthics === 'corrupt'
-            ? 'rgba(244, 63, 94, 0.42)'
-            : 'rgba(16, 185, 129, 0.42)';
-        }
-        return 'rgba(250, 204, 21, 0.28)';
+        if (b.ownedByPlayer) return null;
+        return this.canAffordBusinessTile(tile)
+          ? 'rgba(255, 255, 255, 0.44)'
+          : 'rgba(239, 68, 68, 0.48)';
       }
-      if (overlay === 'biz_profit') {
-        if (!isBiz) return null;
-        const info = this.world.getBusinessPropertyInfo(tile);
-        if (!info) return null;
-        const income = b.ownedByPlayer ? info.currentIncome : info.goodIncome;
-        if (income >= 9000) return 'rgba(232, 121, 249, 0.72)';
-        if (income >= 4500) return 'rgba(250, 204, 21, 0.68)';
-        if (income >= 2200) return 'rgba(56, 189, 248, 0.62)';
-        return 'rgba(52, 211, 153, 0.52)';
+      if (overlay === 'biz_upgradable') {
+        const canUpg = b.ownedByPlayer && Math.max(1, b.level || 1) < 4;
+        return canUpg ? 'rgba(251, 146, 60, 0.56)' : null;
       }
-      if (overlay === 'biz_scale') {
-        if (!isBiz) return null;
-        const lvl = Math.max(1, b.level || 1);
-        if (lvl >= 4) return 'rgba(250, 204, 21, 0.75)';
-        if (lvl === 3) return 'rgba(192, 132, 252, 0.68)';
-        if (lvl === 2) return 'rgba(56, 189, 248, 0.60)';
-        return 'rgba(74, 222, 128, 0.48)';
+      if (overlay === 'biz_owned') {
+        if (!b.ownedByPlayer) return null;
+        return b.businessEthics === 'corrupt'
+          ? 'rgba(192, 132, 252, 0.58)'
+          : 'rgba(74, 222, 128, 0.56)';
       }
-      if (overlay === 'biz_climate') {
-        if (isBiz && b.ownedByPlayer) {
-          return b.businessEthics === 'corrupt'
-            ? 'rgba(244, 63, 94, 0.68)'
-            : 'rgba(16, 185, 129, 0.68)';
-        }
-        if (tile.morale >= 85) return 'rgba(56, 189, 248, 0.35)';
-        if (tile.morale < 50) return 'rgba(244, 63, 94, 0.35)';
-        return null;
-      }
+      return null;
     }
 
     switch (overlay) {
@@ -606,18 +683,48 @@ class IsoRenderer {
     const b = tile.building;
     if (!b) return;
 
-    const isBMMode = this.world.playerRole === 'businessman';
-    const isBizTarget =
-      (b.category === 'zones' && (b.zoneType === 'comm' || b.zoneType === 'ind')) ||
-      b.isHomeResidence ||
-      b.id === 'city_hall';
-    if (isBMMode && !isBizTarget && b.category !== 'roads') {
-      ctx.save();
-      ctx.globalAlpha = 0.34;
+    if (this.world.playerRole === 'businessman') {
+      const isHighlighted = this.isBusinessTileHighlighted(tile);
+      if (!isHighlighted) {
+        ctx.save();
+        ctx.globalAlpha = b.category === 'roads' ? 0.32 : 0.20;
+        this._drawStructureInner(ctx, tile, cx, cy, hw, hh);
+        ctx.restore();
+        return;
+      }
+
+      // Highlighted target building in the active Business Man map mode:
+      // Render at full brightness + glowing 3D wireframe highlight around the building
       this._drawStructureInner(ctx, tile, cx, cy, hw, hh);
+      const h = this.getBuildingVisualHeight(tile);
+      let glowCol = '#ffffff';
+      if (this.activeOverlay === 'biz_upgradable') {
+        glowCol = '#fb923c'; // Bright orange highlight
+      } else if (this.activeOverlay === 'biz_owned') {
+        glowCol = b.businessEthics === 'corrupt' ? '#c084fc' : '#4ade80'; // Bright green (Good) or purple (Corrupt)
+      } else {
+        // For Sale ('none'): bright white if affordable, bright red if too poor
+        glowCol = this.canAffordBusinessTile(tile) ? '#ffffff' : '#ef4444';
+      }
+      ctx.save();
+      ctx.shadowColor = glowCol;
+      ctx.shadowBlur = 12;
+      this.drawIsoBox(
+        ctx,
+        cx,
+        cy + 3,
+        44,
+        22,
+        h,
+        'rgba(255, 255, 255, 0.08)',
+        'rgba(255, 255, 255, 0.04)',
+        'rgba(255, 255, 255, 0.06)',
+        glowCol
+      );
       ctx.restore();
       return;
     }
+
     this._drawStructureInner(ctx, tile, cx, cy, hw, hh);
   }
 
@@ -650,7 +757,8 @@ class IsoRenderer {
     // 4. ZONES (Residential, Commercial, Industrial: Level 0 Scaffolding -> L1 -> L2 -> L3 -> L4 Ring)
     if (b.category === 'zones') {
       this.drawZoneBuilding(ctx, tile, cx, cy, hw, hh);
-      this.drawStatusIcons(ctx, tile, cx, cy - 35);
+      const roofTopY = cy - this.getBuildingVisualHeight(tile) - 14;
+      this.drawStatusIcons(ctx, tile, cx, roofTopY);
       return;
     }
 
@@ -1447,26 +1555,55 @@ class IsoRenderer {
     const b = tile.building;
 
     if (this.world.playerRole === 'businessman') {
-      if (b.isHomeResidence) {
-        ctx.save();
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
-        ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = 1.5;
-        ctx.fillRect(cx - 24, topY - 12, 48, 15);
-        ctx.strokeRect(cx - 24, topY - 12, 48, 15);
-        ctx.fillStyle = '#fef08a';
-        ctx.font = 'bold 9px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('🏠 HQ', cx, topY - 1);
-        ctx.restore();
-        return;
-      }
+      if (!this.isBusinessTileHighlighted(tile)) return;
       if (b.category === 'zones' && (b.zoneType === 'comm' || b.zoneType === 'ind')) {
         const info = this.world.getBusinessPropertyInfo(tile);
-        if (b.ownedByPlayer) {
+        if (!info) return;
+
+        // 1. "For Sale" map ('none'): bright white if affordable, bright red if too poor
+        if (this.activeOverlay === 'none' && !b.ownedByPlayer && this.zoom >= 0.72) {
+          const affordable = this.canAffordBusinessTile(tile);
+          const col = affordable ? '#ffffff' : '#f87171';
+          const borderCol = affordable ? '#ffffff' : '#ef4444';
+          const downK = (info.downPayment / 1000).toFixed(1).replace('.0', '');
+          const tag = `$${downK}K DN • L${info.scale}`;
+          ctx.save();
+          ctx.fillStyle = affordable ? 'rgba(10, 18, 34, 0.92)' : 'rgba(38, 10, 14, 0.92)';
+          ctx.strokeStyle = borderCol;
+          ctx.lineWidth = 1.4;
+          ctx.fillRect(cx - 38, topY - 13, 76, 14);
+          ctx.strokeRect(cx - 38, topY - 13, 76, 14);
+          ctx.fillStyle = col;
+          ctx.font = 'bold 8.5px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(tag, cx, topY - 3);
+          ctx.restore();
+          return;
+        }
+
+        // 2. "Upgradable" map ('biz_upgradable'): bright orange badge on owned buildings with level < 4
+        if (this.activeOverlay === 'biz_upgradable' && b.ownedByPlayer && info.canUpgrade) {
+          const upgK = (info.upgradeDownPayment / 1000).toFixed(1).replace('.0', '');
+          const tag = `⬆ L${b.level}→L${b.level + 1} ($${upgK}K)`;
+          ctx.save();
+          ctx.fillStyle = 'rgba(24, 14, 6, 0.94)';
+          ctx.strokeStyle = '#fb923c';
+          ctx.lineWidth = 1.6;
+          ctx.fillRect(cx - 46, topY - 14, 92, 15);
+          ctx.strokeRect(cx - 46, topY - 14, 92, 15);
+          ctx.fillStyle = '#fdba74';
+          ctx.font = 'bold 8.5px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(tag, cx, topY - 3);
+          ctx.restore();
+          return;
+        }
+
+        // 3. "Owned" map ('biz_owned'): bright green (Good) or purple (Corrupt) badge on all owned properties
+        if (this.activeOverlay === 'biz_owned' && b.ownedByPlayer) {
           const isCorr = b.businessEthics === 'corrupt';
-          const col = isCorr ? '#f43f5e' : '#4ade80';
-          const netMo = info ? info.netCurrentIncome : 0;
+          const col = isCorr ? '#c084fc' : '#4ade80';
+          const netMo = info.netCurrentIncome;
           const sign = netMo >= 0 ? '+' : '';
           const tag = `★ L${b.level} ${sign}$${netMo.toLocaleString()}/mo`;
           ctx.save();
@@ -1481,23 +1618,9 @@ class IsoRenderer {
           ctx.fillText(tag, cx, topY - 3);
           ctx.restore();
           return;
-        } else if (info && this.zoom >= 0.85) {
-          const downK = (info.downPayment / 1000).toFixed(1).replace('.0', '');
-          const tag = `$${downK}K DN L${info.scale}`;
-          ctx.save();
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
-          ctx.strokeStyle = '#fbbf24';
-          ctx.lineWidth = 1.1;
-          ctx.fillRect(cx - 32, topY - 12, 64, 13);
-          ctx.strokeRect(cx - 32, topY - 12, 64, 13);
-          ctx.fillStyle = '#fde047';
-          ctx.font = 'bold 8px monospace';
-          ctx.textAlign = 'center';
-          ctx.fillText(tag, cx, topY - 2.5);
-          ctx.restore();
-          return;
         }
       }
+      return;
     }
 
     if (b.id === 'water_pump' && !b.hasWaterSource && Math.floor(this.time * 3) % 2 === 0) {
@@ -1783,7 +1906,7 @@ class IsoRenderer {
         if (t.building) {
           const b = t.building;
           if (b.ownedByPlayer) {
-            col = b.businessEthics === 'corrupt' ? '#f43f5e' : '#10b981';
+            col = b.businessEthics === 'corrupt' ? '#a855f7' : '#10b981';
           } else if (b.isHomeResidence && this.world.playerRole === 'businessman') {
             col = '#facc15';
           } else if (this.world.hasRail(t)) {

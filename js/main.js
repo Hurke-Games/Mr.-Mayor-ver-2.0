@@ -66,6 +66,12 @@ window.addEventListener('DOMContentLoaded', () => {
               ui.handleOddYearAdvisorPrompt();
               break;
             }
+            if (world.pendingOddYearBMTabletPrompt) {
+              world.pendingOddYearBMTabletPrompt = false;
+              simAccumulator = 0;
+              ui.handleOddYearBMTabletPrompt();
+              break;
+            }
             if (world.pendingElectionResult) {
               const electionRes = world.pendingElectionResult;
               world.pendingElectionResult = null;

@@ -20,8 +20,27 @@ class GameUI {
     this.streetView.onOpenCityMap = () => {
       this.setGameMode('map');
     };
+    this.streetView.onEnterBusinessHome = () => {
+      this.streetView.indoorMayorX = 0.76;
+      this.streetView.indoorSpawnDir = 'L';
+      this.setGameMode('indoor');
+    };
+    this.streetView.onVisitStreetTile = (gx, gy) => {
+      this.streetView.syncOutsideTile(gx, gy);
+      this.setGameMode('street');
+    };
+    this.streetView.onPropertyUpdated = (tile) => {
+      this.updateHUD();
+      if (tile && this.mode === 'map') {
+        this.updateInspector(tile);
+      }
+    };
     this.streetView.onExitToStreet = () => {
-      this.streetView.syncFromCityHall();
+      if (this.world.playerRole === 'businessman') {
+        this.streetView.syncFromHomeResidence();
+      } else {
+        this.streetView.syncFromCityHall();
+      }
       this.setGameMode('street');
     };
 
@@ -42,13 +61,14 @@ class GameUI {
     const isIndoor = mode === 'indoor';
     const isBM = this.world.playerRole === 'businessman';
     this.streetView.active = isStreet || isIndoor;
-    this.streetView.indoorLocation = isIndoor ? 'mayor_office' : null;
+    this.streetView.indoorLocation = isIndoor ? (isBM ? 'business_home' : 'mayor_office') : null;
 
     const streetLayer = document.getElementById('street-hud-layer');
     const mapLayer = document.getElementById('city-map-hud-layer');
     const streetMinimapCard = document.getElementById('street-minimap-card');
     const streetToolsDock = document.getElementById('street-tools-dock');
     const btnStreetLight = document.getElementById('btn-street-lighting');
+    const btnHomeHq = document.getElementById('btn-street-home-hq');
     const btnIndoorExitStreet = document.getElementById('btn-indoor-exit-street');
     const btnStreetEnterHall = document.getElementById('btn-street-enter-hall');
     const streetControlsHint = document.querySelector('#street-top-left-bar .street-controls-hint');
@@ -70,18 +90,33 @@ class GameUI {
       if (streetMinimapCard) streetMinimapCard.classList.add('hidden');
       if (streetToolsDock) streetToolsDock.classList.add('hidden');
       if (btnStreetLight) btnStreetLight.classList.add('hidden');
+      if (btnHomeHq) btnHomeHq.classList.add('hidden');
       if (btnIndoorExitStreet) btnIndoorExitStreet.classList.remove('hidden');
       if (btnStreetEnterHall) btnStreetEnterHall.classList.add('hidden');
       if (streetControlsHint) {
-        streetControlsHint.innerHTML = `
-          <span><strong>[A / D]</strong> Run Across Office</span>
-          <span><strong>[Click Left Wall Map]</strong> City Map Option</span>
-          <span><strong>[Click Man on Right]</strong> Election Details</span>
-          <span><strong>[Click Right Door]</strong> Exit to Street</span>
-        `;
+        if (isBM) {
+          streetControlsHint.innerHTML = `
+            <span><strong>[A / D]</strong> Walk Across Home</span>
+            <span><strong>[Click Left Door]</strong> Real Estate Map [E]</span>
+            <span><strong>[Click TV]</strong> News Feed</span>
+            <span><strong>[Click Tablet]</strong> Run for Mayor & Campaign</span>
+            <span><strong>[Click Right Door]</strong> Exit to Street</span>
+          `;
+        } else {
+          streetControlsHint.innerHTML = `
+            <span><strong>[A / D]</strong> Run Across Office</span>
+            <span><strong>[Click Left Wall Map]</strong> City Map</span>
+          <span><strong>[Click Console]</strong> News</span>
+          <span><strong>[Click Desk]</strong> Community Menu</span>
+            <span><strong>[Click Man on Right]</strong> Election Details</span>
+            <span><strong>[Click Right Door]</strong> Exit to Street</span>
+          `;
+        }
       }
-      this.streetView.mayorFrame = 'L';
-      this.streetView.mayorLastDir = 'L';
+      const spawnDir = this.streetView.indoorSpawnDir || 'L';
+      this.streetView.indoorSpawnDir = null;
+      this.streetView.mayorFrame = spawnDir;
+      this.streetView.mayorLastDir = spawnDir;
       this.streetView.mayorWalkIndex = 0;
       this.streetView.mayorAnimTimer = 0;
       this.streetView.mayorTransitionQueue = [];
@@ -97,7 +132,7 @@ class GameUI {
       if (streetToolsDock) streetToolsDock.classList.remove('hidden');
       if (btnStreetLight) btnStreetLight.classList.remove('hidden');
       if (btnIndoorExitStreet) btnIndoorExitStreet.classList.add('hidden');
-      if (btnStreetEnterHall) btnStreetEnterHall.classList.remove('hidden');
+      if (btnStreetEnterHall) btnStreetEnterHall.classList.toggle('hidden', isBM);
       if (streetControlsHint) {
         streetControlsHint.innerHTML = `
           <span><strong>[A / D]</strong> Walk Street</span>
@@ -129,7 +164,7 @@ class GameUI {
         if (mayorRciCard) mayorRciCard.classList.add('hidden');
         if (bmTopStats) bmTopStats.classList.remove('hidden');
         if (bmMapCard) bmMapCard.classList.remove('hidden');
-        if (btnExitHall) btnExitHall.textContent = '🚶 RETURN TO STREET';
+        if (btnExitHall) btnExitHall.textContent = '🏠 RETURN HOME';
         this.renderer.activeTool = null;
         const validBmIds = (CONFIG.BUSINESS_OVERLAYS || []).map(o => o.id);
         if (!validBmIds.includes(this.renderer.activeOverlay)) {
@@ -176,35 +211,44 @@ class GameUI {
       });
     }
 
-    // Business Man Portfolio HQ button in Street HUD
+    // Business Man Return Home button in Street HUD -> enters indoor Business Home
     const btnHomeHq = document.getElementById('btn-street-home-hq');
     if (btnHomeHq) {
       btnHomeHq.addEventListener('click', () => {
-        window.cyberAudio.playClick();
-        this.streetView.openPortfolioModal();
+        window.cyberAudio.playUpgrade();
+        this.streetView.indoorMayorX = 0.76;
+        this.streetView.indoorSpawnDir = 'L';
+        this.setGameMode('indoor');
       });
     }
 
-    // Enter City Hall (Mayor's Office for Mayor / Ownership Map for Business Man)
+    // Enter City Hall (Mayor's Office for Mayor / Business Home for Business Man)
     const btnHall = document.getElementById('btn-street-enter-hall');
     if (btnHall) {
       btnHall.addEventListener('click', () => {
         window.cyberAudio.playUpgrade();
         if (this.world.playerRole === 'mayor') {
           this.streetView.indoorMayorX = 0.62;
+          this.streetView.indoorSpawnDir = 'L';
           this.setGameMode('indoor');
         } else {
-          this.setGameMode('map');
+          this.streetView.indoorMayorX = 0.76;
+          this.streetView.indoorSpawnDir = 'L';
+          this.setGameMode('indoor');
         }
       });
     }
 
-    // Step Out of Indoor Mayor's Office to Street View
+    // Step Out of Indoor Location (Mayor's Office or Business Home) to Street View
     const btnIndoorExitStreet = document.getElementById('btn-indoor-exit-street');
     if (btnIndoorExitStreet) {
       btnIndoorExitStreet.addEventListener('click', () => {
         window.cyberAudio.playUpgrade();
-        this.streetView.syncFromCityHall();
+        if (this.world.playerRole === 'businessman') {
+          this.streetView.syncFromHomeResidence();
+        } else {
+          this.streetView.syncFromCityHall();
+        }
         this.setGameMode('street');
       });
     }
@@ -241,17 +285,47 @@ class GameUI {
       });
     }
 
-    // Exit City Map (for Mayor: goes into Indoor Mayor's Office; for Business Man: returns to Street)
+    // Exit City Map (for Mayor: goes into Indoor Mayor's Office; for Business Man: goes into Indoor Business Home at Left Door)
     const btnExitHall = document.getElementById('btn-exit-city-hall');
     if (btnExitHall) {
       btnExitHall.addEventListener('click', () => {
         window.cyberAudio.playUpgrade();
-        if (this.world.playerRole === 'mayor') {
-          this.streetView.indoorMayorX = 0.22;
-          this.setGameMode('indoor');
-        } else {
-          this.setGameMode('street');
+        this.streetView.indoorMayorX = 0.22;
+        this.streetView.indoorSpawnDir = 'R';
+        this.setGameMode('indoor');
+      });
+    }
+
+    // Business Man Coffee-Table Tablet Modal close button
+    const btnCloseBmTablet = document.getElementById('btn-close-bm-tablet');
+    if (btnCloseBmTablet) {
+      btnCloseBmTablet.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        document.getElementById('bm-tablet-modal')?.classList.add('hidden');
+        if (this.world.speed === 0) {
+          this.world.speed = 1;
+          this.syncSpeedButtons();
         }
+        this.updateHUD();
+      });
+    }
+
+    // Mayor's Desk Community Menu close button
+    const btnCloseMayorComm = document.getElementById('btn-close-mayor-community');
+    if (btnCloseMayorComm) {
+      btnCloseMayorComm.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        document.getElementById('mayor-community-modal')?.classList.add('hidden');
+        this.updateHUD();
+      });
+    }
+
+    // City News Feed Modal close button
+    const btnCloseNewsFeed = document.getElementById('btn-close-news-feed-modal');
+    if (btnCloseNewsFeed) {
+      btnCloseNewsFeed.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        document.getElementById('news-feed-modal')?.classList.add('hidden');
       });
     }
 
@@ -290,14 +364,7 @@ class GameUI {
       });
     }
 
-    const chkMapRunMayor = document.getElementById('chk-map-run-for-mayor');
-    if (chkMapRunMayor) {
-      chkMapRunMayor.addEventListener('change', () => {
-        window.cyberAudio.playClick();
-        this.world.playerRunningForMayor = chkMapRunMayor.checked;
-        this.updateHUD();
-      });
-    }
+
 
     // Bottom-Right Street Holographic Tools: Hammer, Road (90° Turn), Wrench (City Map)
     const btnHammer = document.getElementById('btn-street-hammer');
@@ -351,9 +418,12 @@ class GameUI {
         window.cyberAudio.playClick();
         if (this.world.playerRole === 'mayor') {
           this.streetView.indoorMayorX = 0.62;
+          this.streetView.indoorSpawnDir = 'L';
           this.setGameMode('indoor');
         } else {
-          this.setGameMode('map');
+          this.streetView.indoorMayorX = 0.76;
+          this.streetView.indoorSpawnDir = 'L';
+          this.setGameMode('indoor');
         }
       });
     }
@@ -381,6 +451,8 @@ class GameUI {
   bindStartMenu() {
     const startModal = document.getElementById('start-menu-overlay');
     const inputMayorName = document.getElementById('input-mayor-name');
+    const inputAiBmName = document.getElementById('input-ai-bm-name');
+    const selectAiBm = document.getElementById('select-ai-bm-type');
     const inputBmName = document.getElementById('input-businessman-name');
     const selectAiMayor = document.getElementById('select-ai-mayor-type');
     const startMenuTitle = document.getElementById('start-menu-title');
@@ -408,6 +480,11 @@ class GameUI {
       });
     });
 
+    const resolveAlignment = (val) => {
+      if (val === 'good' || val === 'corrupt') return val;
+      return Math.random() < 0.5 ? 'good' : 'corrupt';
+    };
+
     const applyMayorName = () => {
       const rawName = inputMayorName ? inputMayorName.value.trim() : '';
       const name = rawName || 'Charles';
@@ -419,11 +496,25 @@ class GameUI {
       }
     };
 
+    const applyMayorStartSetup = () => {
+      applyMayorName();
+      const rawAiBm = inputAiBmName ? inputAiBmName.value.trim() : '';
+      this.world.businessmanName = rawAiBm || 'Vance';
+      this.world.aiBusinessmanAlignment = resolveAlignment(selectAiBm ? selectAiBm.value : 'random');
+      this.world.aiBusinessmanStance = 'neutral';
+      this.world.aiBusinessmanActivity = 'Scouting Properties';
+      this.world.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 30000;
+      this.world.hasPlayedBusinessmanBefore = false;
+      this.world.previousPlayerBusinessState = null;
+    };
+
     const applyBusinessmanSetup = () => {
       const rawBm = inputBmName ? inputBmName.value.trim() : '';
       this.world.businessmanName = rawBm || 'Vance';
-      this.world.aiMayorAlignment = selectAiMayor ? selectAiMayor.value : 'good';
+      this.world.aiMayorAlignment = resolveAlignment(selectAiMayor ? selectAiMayor.value : 'random');
       this.world.mayorName = (inputMayorName && inputMayorName.value.trim()) ? inputMayorName.value.trim() : 'Charles';
+      this.world.hasPlayedBusinessmanBefore = true;
+      this.world.previousPlayerBusinessState = null;
     };
 
     if (inputMayorName) {
@@ -443,7 +534,7 @@ class GameUI {
     // Walk the Streets of Metrovale immediately as Mayor!
     if (btnStartStreetShowcase) {
       btnStartStreetShowcase.addEventListener('click', () => {
-        applyMayorName();
+        applyMayorStartSetup();
         this.world.playerRole = 'mayor';
         this.world.resetCampaignState();
         window.cyberAudio.playUpgrade();
@@ -458,7 +549,7 @@ class GameUI {
 
     // Start New City as Mayor ($5,000 Starting Cash)
     btnStartNew.addEventListener('click', () => {
-      applyMayorName();
+      applyMayorStartSetup();
       this.world.playerRole = 'mayor';
       this.world.resetCampaignState();
       window.cyberAudio.playClick();
@@ -468,6 +559,8 @@ class GameUI {
       this.world.placeStarterCityHall();
       this.world.money = CONFIG.STARTING_CASH;
       this.world.taxRate = CONFIG.DEFAULT_TAX_RATE;
+      this.world.corpTaxRate = CONFIG.DEFAULT_CORP_TAX_RATE ?? 5;
+      this.world.businessSubsidy = 0;
       this.world.cityName = 'METROVALE';
       this.world.year = 2088;
       this.world.month = 1;
@@ -485,7 +578,7 @@ class GameUI {
 
     // Launch Thriving Showcase Metropolis in 2D Map Mode as Mayor
     btnStartShowcase.addEventListener('click', () => {
-      applyMayorName();
+      applyMayorStartSetup();
       this.world.playerRole = 'mayor';
       this.world.resetCampaignState();
       window.cyberAudio.playUpgrade();
@@ -535,6 +628,8 @@ class GameUI {
         this.world.money = 12000;
         this.world.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 20000;
         this.world.taxRate = CONFIG.DEFAULT_TAX_RATE;
+      this.world.corpTaxRate = CONFIG.DEFAULT_CORP_TAX_RATE ?? 5;
+      this.world.businessSubsidy = 0;
         this.world.cityName = 'METROVALE';
         this.world.year = 2088;
         this.world.month = 1;
@@ -719,23 +814,23 @@ class GameUI {
       this.updateHUD();
     });
 
-    const commSubSlider = document.getElementById('comm-subsidy-slider');
-    const commSubVal = document.getElementById('comm-subsidy-val');
-    if (commSubSlider) {
-      commSubSlider.addEventListener('input', () => {
-        this.world.commSubsidy = Number(commSubSlider.value);
-        if (commSubVal) commSubVal.textContent = `${this.world.commSubsidy}%`;
+    const corpTaxSlider = document.getElementById('corp-tax-slider');
+    const corpTaxVal = document.getElementById('corp-tax-rate-val');
+    if (corpTaxSlider) {
+      corpTaxSlider.addEventListener('input', () => {
+        this.world.corpTaxRate = Number(corpTaxSlider.value);
+        if (corpTaxVal) corpTaxVal.textContent = `${this.world.corpTaxRate}%`;
         this.world.recalculateAll();
         this.updateHUD();
       });
     }
 
-    const indSubSlider = document.getElementById('ind-subsidy-slider');
-    const indSubVal = document.getElementById('ind-subsidy-val');
-    if (indSubSlider) {
-      indSubSlider.addEventListener('input', () => {
-        this.world.indSubsidy = Number(indSubSlider.value);
-        if (indSubVal) indSubVal.textContent = `${this.world.indSubsidy}%`;
+    const bizSubSlider = document.getElementById('business-subsidy-slider');
+    const bizSubVal = document.getElementById('business-subsidy-val');
+    if (bizSubSlider) {
+      bizSubSlider.addEventListener('input', () => {
+        this.world.businessSubsidy = Number(bizSubSlider.value);
+        if (bizSubVal) bizSubVal.textContent = `${this.world.businessSubsidy}%`;
         this.world.recalculateAll();
         this.updateHUD();
       });
@@ -886,7 +981,7 @@ class GameUI {
 
     canvas.addEventListener('dblclick', (e) => {
       if (this.mode !== 'map' || this.world.playerRole !== 'businessman') return;
-      const g = this.renderer.screenToGrid(e.clientX, e.clientY);
+      const g = (this.world.playerRole === 'businessman' && this.renderer.pickTileAtScreen) ? this.renderer.pickTileAtScreen(e.clientX, e.clientY) : this.renderer.screenToGrid(e.clientX, e.clientY);
       const tile = this.world.getTile(g.x, g.y);
       if (!tile || !tile.building) return;
       const b = tile.building;
@@ -925,16 +1020,28 @@ class GameUI {
       }
 
       if (e.button === 0) {
-        const g = this.renderer.screenToGrid(e.clientX, e.clientY);
+        const g = (this.world.playerRole === 'businessman' && this.renderer.pickTileAtScreen) ? this.renderer.pickTileAtScreen(e.clientX, e.clientY) : this.renderer.screenToGrid(e.clientX, e.clientY);
         const tile = this.world.getTile(g.x, g.y);
         if (!tile) return;
 
         this.renderer.selectedTile = { x: g.x, y: g.y };
         this.updateInspector(tile);
 
-        // Business Man cannot build on the 2D City View — he only inspects ownership and walks to buildings on the street!
+        // Business Man on the 2D Real Estate Map: single-clicking any Commercial or Industrial property pops up the Buy/Manage Menu immediately!
         if (this.world.playerRole === 'businessman') {
           window.cyberAudio.playClick();
+          const b = tile.building;
+          if (b && b.category === 'zones' && (b.zoneType === 'comm' || b.zoneType === 'ind')) {
+            this.streetView.openBusinessPropertyPopup({
+              tile,
+              building: b,
+              gridX: g.x,
+              gridY: g.y,
+              slotIndex: g.x + g.y
+            });
+          } else if (b && b.isHomeResidence) {
+            this.streetView.openPortfolioModal();
+          }
           return;
         }
 
@@ -964,7 +1071,7 @@ class GameUI {
         return;
       }
 
-      const g = this.renderer.screenToGrid(e.clientX, e.clientY);
+      const g = (this.world.playerRole === 'businessman' && this.renderer.pickTileAtScreen) ? this.renderer.pickTileAtScreen(e.clientX, e.clientY) : this.renderer.screenToGrid(e.clientX, e.clientY);
       const hoverPopup = document.getElementById('hover-square-popup');
       const isOverCanvas = e.target === canvas;
       if (this.world.getTile(g.x, g.y)) {
@@ -1146,17 +1253,24 @@ class GameUI {
     this.updateDemandBar('rci-ind', this.world.demand.ind);
 
     document.getElementById('stat-tax-income').textContent = `+$${this.world.stats.taxIncome}`;
+    const statCorpTax = document.getElementById('stat-corp-tax');
+    if (statCorpTax) statCorpTax.textContent = `+$${(this.world.stats.corpTaxIncome || 0).toLocaleString()}`;
     document.getElementById('stat-upkeep').textContent = `-$${this.world.stats.upkeepCost}`;
 
-    const commSubSlider = document.getElementById('comm-subsidy-slider');
-    const commSubVal = document.getElementById('comm-subsidy-val');
-    if (commSubSlider) commSubSlider.value = this.world.commSubsidy;
-    if (commSubVal) commSubVal.textContent = `${this.world.commSubsidy}%`;
+    const taxSliderEl = document.getElementById('tax-slider');
+    const taxValEl = document.getElementById('tax-rate-val');
+    if (taxSliderEl) taxSliderEl.value = this.world.taxRate;
+    if (taxValEl) taxValEl.textContent = `${this.world.taxRate}%`;
 
-    const indSubSlider = document.getElementById('ind-subsidy-slider');
-    const indSubVal = document.getElementById('ind-subsidy-val');
-    if (indSubSlider) indSubSlider.value = this.world.indSubsidy;
-    if (indSubVal) indSubVal.textContent = `${this.world.indSubsidy}%`;
+    const corpTaxSlider = document.getElementById('corp-tax-slider');
+    const corpTaxVal = document.getElementById('corp-tax-rate-val');
+    if (corpTaxSlider) corpTaxSlider.value = this.world.corpTaxRate ?? 5;
+    if (corpTaxVal) corpTaxVal.textContent = `${this.world.corpTaxRate ?? 5}%`;
+
+    const bizSubSlider = document.getElementById('business-subsidy-slider');
+    const bizSubVal = document.getElementById('business-subsidy-val');
+    if (bizSubSlider) bizSubSlider.value = this.world.businessSubsidy || 0;
+    if (bizSubVal) bizSubVal.textContent = `${this.world.businessSubsidy || 0}%`;
 
     // Update Business Man Ownership Map Summary Card & Top HUD Bar if playing as Business Man
     const bs = this.world.businessStats;
@@ -1187,8 +1301,9 @@ class GameUI {
     const bmCreditEl = document.getElementById('bm-map-credit');
     const bmOwnedEl = document.getElementById('bm-map-owned');
     const bmMayorEl = document.getElementById('bm-map-mayor-type');
-    const bmCommSubEl = document.getElementById('bm-map-comm-sub');
-    const bmIndSubEl = document.getElementById('bm-map-ind-sub');
+    const bmCorpTaxRateEl = document.getElementById('bm-map-corp-tax-rate');
+    const bmCorpTaxPaidEl = document.getElementById('bm-map-corp-tax-paid');
+    const bmBizSubEl = document.getElementById('bm-map-biz-sub');
     const bmMapOwnedListEl = document.getElementById('bm-map-owned-list');
 
     if (bmCashEl) bmCashEl.textContent = `$${this.world.businessMoney.toLocaleString()}`;
@@ -1196,6 +1311,8 @@ class GameUI {
     if (bmIndIncEl) bmIndIncEl.textContent = `+$${(bs.indIncome || 0).toLocaleString()}/mo`;
     if (bmIncEl) bmIncEl.textContent = `+$${(bs.monthlyIncome || 0).toLocaleString()}/mo`;
     if (bmLoanPmtEl) bmLoanPmtEl.textContent = `-$${(bs.monthlyLoanPayments || 0).toLocaleString()}/mo`;
+    if (bmCorpTaxRateEl) bmCorpTaxRateEl.textContent = `${this.world.corpTaxRate ?? 5}%`;
+    if (bmCorpTaxPaidEl) bmCorpTaxPaidEl.textContent = `-$${(bs.monthlyCorpTax || 0).toLocaleString()}/mo`;
     if (bmNetFlowEl) {
       bmNetFlowEl.textContent = `${netFlow >= 0 ? '+' : ''}$${netFlow.toLocaleString()}/mo`;
       bmNetFlowEl.style.color = netFlow >= 0 ? '#4ade80' : '#f43f5e';
@@ -1207,15 +1324,10 @@ class GameUI {
     }
     if (bmMayorEl) {
       bmMayorEl.textContent = `${this.world.mayorName} (${this.world.aiMayorAlignment.toUpperCase()})`;
-      bmMayorEl.style.color = this.world.aiMayorAlignment === 'corrupt' ? '#f43f5e' : '#4ade80';
+      bmMayorEl.style.color = this.world.aiMayorAlignment === 'corrupt' ? '#c084fc' : '#4ade80';
     }
-    if (bmCommSubEl) bmCommSubEl.textContent = `${this.world.commSubsidy}%`;
-    if (bmIndSubEl) bmIndSubEl.textContent = `${this.world.indSubsidy}%`;
-    const chkMapRunMayor = document.getElementById('chk-map-run-for-mayor');
-    const lblMapRunMayor = document.getElementById('lbl-map-run-for-mayor');
-    const nextElecYear = this.world.year % 2 === 1 ? this.world.year + 1 : this.world.year + 2;
-    if (chkMapRunMayor) chkMapRunMayor.checked = Boolean(this.world.playerRunningForMayor);
-    if (lblMapRunMayor) lblMapRunMayor.textContent = `🗳 Run for Mayor (Next Election: Jan 1, ${nextElecYear})`;
+    if (bmBizSubEl) bmBizSubEl.textContent = `${this.world.businessSubsidy || 0}%`;
+
 
     if (bmMapOwnedListEl) {
       const list = bs.ownedList || bs.properties || [];
@@ -1224,7 +1336,7 @@ class GameUI {
       } else {
         bmMapOwnedListEl.innerHTML = list.map(p => {
           const isGood = p.mode === 'good' || p.ethics === 'good';
-          const badgeCol = isGood ? '#4ade80' : '#f43f5e';
+          const badgeCol = isGood ? '#4ade80' : '#c084fc';
           const zoneBadge = p.zoneType === 'comm' ? 'COMM' : 'IND';
           const sq = this.world.formatSquare(p.x, p.y);
           return `<div class="bm-map-owned-row" data-gx="${p.x}" data-gy="${p.y}" style="display:flex;justify-content:space-between;align-items:center;padding:4px 6px;border-bottom:1px solid rgba(148,163,184,0.12);font-size:10px;cursor:pointer;" title="Click to focus on map">
@@ -1318,6 +1430,12 @@ class GameUI {
             <div class="insp-row"><span>Local Morale:</span> <strong style="color:${tile.morale >= 75 ? '#4ade80' : '#fbbf24'}">${tile.morale}%</strong></div>
           `;
 
+          const availCredit = this.world.businessStats?.availableCredit ?? Infinity;
+          const canAffordLoan = this.world.businessMoney >= info.downPayment && info.loanPrincipal <= availCredit;
+          const canAffordCash = this.world.businessMoney >= info.buyCost;
+          const canAffordUpgrade = this.world.businessMoney >= info.upgradeDownPayment && info.upgradeLoanPrincipal <= availCredit;
+          const canAffordPayoff = this.world.businessMoney >= info.loanBalance;
+
           if (!info.owned) {
             const netGoodLoan = info.goodIncome - info.estMonthlyLoanPayment;
             const netCorruptLoan = info.corruptIncome - info.estMonthlyLoanPayment;
@@ -1327,45 +1445,42 @@ class GameUI {
                 <div class="insp-row"><span>20% Down Payment:</span> <strong style="color:#38bdf8;font-size:12px;">$${info.downPayment.toLocaleString()}</strong></div>
                 <div class="insp-row"><span>Mortgage (80% Loan):</span> <strong style="color:#f87171;">-$${info.estMonthlyLoanPayment.toLocaleString()}/mo</strong></div>
                 <div class="insp-row"><span>Good Gross / Net:</span> <strong style="color:#4ade80;">+$${info.goodIncome.toLocaleString()} (${netGoodLoan >= 0 ? '+' : ''}$${netGoodLoan.toLocaleString()}/mo)</strong></div>
-                <div class="insp-row"><span>Corrupt Gross / Net:</span> <strong style="color:#f43f5e;">+$${info.corruptIncome.toLocaleString()} (+$${netCorruptLoan.toLocaleString()}/mo)</strong></div>
-                <div style="font-size:9.5px;color:#94a3b8;margin-top:6px;">Finance with 20% Down ($${info.downPayment.toLocaleString()}):</div>
+                <div class="insp-row"><span>Corrupt Gross / Net:</span> <strong style="color:#c084fc;">+$${info.corruptIncome.toLocaleString()} (+$${netCorruptLoan.toLocaleString()}/mo)</strong></div>
+                <div style="font-size:9.5px;color:#94a3b8;margin-top:6px;">Buy with 20% Down or Full Cash:</div>
                 <div style="display:flex;gap:6px;margin-top:4px;">
-                  <button id="btn-map-buy-good" class="cyber-btn small primary" style="flex:1;">🏦 GOOD (20% DN)</button>
-                  <button id="btn-map-buy-corrupt" class="cyber-btn small danger" style="flex:1;">🏦 CORRUPT (20% DN)</button>
+                  <button id="btn-map-buy-good" class="cyber-btn small primary ${!canAffordLoan ? 'unaffordable' : ''}" style="flex:1;">🟢 GOOD ($${info.downPayment.toLocaleString()})</button>
+                  <button id="btn-map-buy-corrupt" class="cyber-btn small corrupt-purple ${!canAffordLoan ? 'unaffordable' : ''}" style="flex:1;">🟣 CORRUPT ($${info.downPayment.toLocaleString()})</button>
                 </div>
-                ${this.world.businessMoney >= info.buyCost
-                  ? `<div style="display:flex;gap:6px;margin-top:5px;">
-                      <button id="btn-map-cash-good" class="cyber-btn small" style="flex:1;">💵 CASH GOOD</button>
-                      <button id="btn-map-cash-corrupt" class="cyber-btn small" style="flex:1;">💵 CASH CORRUPT</button>
-                    </div>`
-                  : ''
-                }
+                <div style="display:flex;gap:6px;margin-top:5px;">
+                  <button id="btn-map-cash-good" class="cyber-btn small primary ${!canAffordCash ? 'unaffordable' : ''}" style="flex:1;">💵 GOOD ($${info.buyCost.toLocaleString()})</button>
+                  <button id="btn-map-cash-corrupt" class="cyber-btn small corrupt-purple ${!canAffordCash ? 'unaffordable' : ''}" style="flex:1;">💵 CORRUPT ($${info.buyCost.toLocaleString()})</button>
+                </div>
               </div>
             `;
           } else {
             const isGood = info.ethics === 'good';
             const netNow = info.netCurrentIncome;
             html += `
-              <div style="margin-top:8px;padding:8px;background:rgba(15,23,42,0.88);border:1px solid ${isGood ? '#4ade80' : '#f43f5e'};border-radius:4px;">
-                <div class="insp-row"><span>Status:</span> <strong style="color:${isGood ? '#4ade80' : '#f43f5e'}">★ OWNED (${isGood ? 'GOOD' : 'CORRUPT 2X'})</strong></div>
+              <div style="margin-top:8px;padding:8px;background:rgba(15,23,42,0.88);border:1px solid ${isGood ? '#4ade80' : '#a855f7'};border-radius:4px;">
+                <div class="insp-row"><span>Status:</span> <strong style="color:${isGood ? '#4ade80' : '#c084fc'}">★ OWNED (${isGood ? 'GOOD' : 'CORRUPT 2X'})</strong></div>
                 <div class="insp-row"><span>Gross Revenue:</span> <strong style="color:#38bdf8;">+$${info.currentIncome.toLocaleString()}/mo</strong></div>
                 ${info.loanBalance > 0
                   ? `<div class="insp-row"><span>Loan Balance:</span> <strong style="color:#f87171;">$${info.loanBalance.toLocaleString()} (-$${info.loanMonthlyPayment.toLocaleString()}/mo)</strong></div>`
                   : `<div class="insp-row"><span>Mortgage Status:</span> <strong style="color:#4ade80;">DEBT-FREE ✓</strong></div>`
                 }
-                <div class="insp-row"><span>Net Cash Flow:</span> <strong style="color:${netNow >= 0 ? '#4ade80' : '#f43f5e'};font-size:12px;">${netNow >= 0 ? '+' : ''}$${netNow.toLocaleString()}/mo</strong></div>
+                <div class="insp-row"><span>Net Cash Flow:</span> <strong style="color:${netNow >= 0 ? '#4ade80' : '#f87171'};font-size:12px;">${netNow >= 0 ? '+' : ''}$${netNow.toLocaleString()}/mo</strong></div>
                 <div style="display:flex;gap:6px;margin-top:8px;">
                   <button id="btn-map-set-good" class="cyber-btn small ${isGood ? 'primary' : ''}" style="flex:1;">🟢 GOOD</button>
-                  <button id="btn-map-set-corrupt" class="cyber-btn small ${!isGood ? 'danger' : ''}" style="flex:1;">🔴 CORRUPT</button>
+                  <button id="btn-map-set-corrupt" class="cyber-btn small ${!isGood ? 'corrupt-purple' : ''}" style="flex:1;">🟣 CORRUPT</button>
                 </div>
                 ${info.canUpgrade
-                  ? `<button id="btn-map-upgrade-biz" class="cyber-btn small accent" style="width:100%;margin-top:6px;">
-                      ⬆ FINANCE UPGRADE L${info.scale + 1} ($${info.upgradeDownPayment.toLocaleString()} Down)
+                  ? `<button id="btn-map-upgrade-biz" class="cyber-btn small accent ${!canAffordUpgrade ? 'unaffordable' : ''}" style="width:100%;margin-top:6px;">
+                      ⬆ UPGRADE L${info.scale + 1} ($${info.upgradeDownPayment.toLocaleString()})
                     </button>`
                   : `<div style="text-align:center;color:#fde047;font-size:10px;font-weight:700;margin-top:6px;">★ MAXIMUM SCALE L4</div>`
                 }
                 ${info.loanBalance > 0
-                  ? `<button id="btn-map-payoff-loan" class="cyber-btn small" style="width:100%;margin-top:5px;">
+                  ? `<button id="btn-map-payoff-loan" class="cyber-btn small ${!canAffordPayoff ? 'unaffordable' : ''}" style="width:100%;margin-top:5px;">
                       💰 PAY OFF LOAN ($${info.loanBalance.toLocaleString()})
                     </button>`
                   : ''
@@ -1419,15 +1534,16 @@ class GameUI {
       box.innerHTML = `<div class="insp-title">${title}</div>${html}`;
 
       const handleMapBuy = (ethics, useLoan) => {
+        const checkInfo = this.world.getBusinessPropertyInfo(tile);
+        if (!checkInfo) return;
+        const availCred = this.world.businessStats?.availableCredit ?? Infinity;
+        if (useLoan && (this.world.businessMoney < checkInfo.downPayment || checkInfo.loanPrincipal > availCred)) return;
+        if (!useLoan && this.world.businessMoney < checkInfo.buyCost) return;
         const res = this.world.buyBusinessAt(tile.x, tile.y, ethics, useLoan);
         if (res.ok) {
           window.cyberAudio.playUpgrade();
           this.updateHUD();
           this.updateInspector(tile);
-        } else {
-          window.cyberAudio.playError();
-          this.world.addAlert(res.reason, 'warn', { x: tile.x, y: tile.y });
-          this.updateHUD();
         }
       };
 
@@ -1437,15 +1553,13 @@ class GameUI {
       document.getElementById('btn-map-cash-corrupt')?.addEventListener('click', () => handleMapBuy('corrupt', false));
 
       document.getElementById('btn-map-payoff-loan')?.addEventListener('click', () => {
+        const checkInfo = this.world.getBusinessPropertyInfo(tile);
+        if (!checkInfo || this.world.businessMoney < checkInfo.loanBalance) return;
         const res = this.world.payOffBusinessLoanAt(tile.x, tile.y);
         if (res.ok) {
           window.cyberAudio.playUpgrade();
           this.updateHUD();
           this.updateInspector(tile);
-        } else {
-          window.cyberAudio.playError();
-          this.world.addAlert(res.reason, 'warn', { x: tile.x, y: tile.y });
-          this.updateHUD();
         }
       });
 
@@ -1466,21 +1580,26 @@ class GameUI {
       });
 
       document.getElementById('btn-map-upgrade-biz')?.addEventListener('click', () => {
+        const checkInfo = this.world.getBusinessPropertyInfo(tile);
+        const availCred = this.world.businessStats?.availableCredit ?? Infinity;
+        if (!checkInfo || this.world.businessMoney < checkInfo.upgradeDownPayment || checkInfo.upgradeLoanPrincipal > availCred) return;
         const res = this.world.upgradeBusinessAt(tile.x, tile.y);
         if (res.ok) {
           window.cyberAudio.playUpgrade();
           this.updateHUD();
           this.updateInspector(tile);
-        } else {
-          window.cyberAudio.playError();
-          this.world.addAlert(res.reason, 'warn', { x: tile.x, y: tile.y });
-          this.updateHUD();
         }
       });
 
       document.getElementById('btn-map-quick-popup')?.addEventListener('click', () => {
         window.cyberAudio.playClick();
-        this.streetView.openBusinessPropertyPopup({ tile });
+        this.streetView.openBusinessPropertyPopup({
+          tile,
+          building: tile.building,
+          gridX: tile.x,
+          gridY: tile.y,
+          slotIndex: tile.x + tile.y
+        });
       });
 
       document.getElementById('btn-map-open-hq')?.addEventListener('click', () => {
@@ -1638,7 +1757,7 @@ class GameUI {
     });
   }
 
-  // Jan 1 of Odd Years: Pause the game, drag the Mayor to their Advisor in the Mayor's Office, and show the Advisor menu
+  // Jan 1 of Odd Years (Mayor): Pause the game, drag the Mayor to their Advisor in the Mayor's Office, and show the Advisor menu
   handleOddYearAdvisorPrompt() {
     this.world.speed = 0;
     this.syncSpeedButtons();
@@ -1649,6 +1768,19 @@ class GameUI {
     this.setGameMode('indoor');
     this.streetView.mayorFrame = 'R';
     this.streetView.openElectionDetailsModal(true);
+    this.updateHUD();
+  }
+
+  // Jan 1 of Odd Years (Business Man, ONLY when running for Mayor): Pause, drag to Executive Tablet, and open campaign options
+  handleOddYearBMTabletPrompt() {
+    this.world.speed = 0;
+    this.syncSpeedButtons();
+    if (window.cyberAudio) window.cyberAudio.playUpgrade();
+
+    this.streetView.indoorMayorX = 0.50; // Right beside the Coffee-Table Tablet
+    this.streetView.indoorSpawnDir = 'R';
+    this.setGameMode('indoor');
+    this.streetView.openBusinessTabletModal(true);
     this.updateHUD();
   }
 
@@ -1692,35 +1824,58 @@ class GameUI {
           this.updateHUD();
         });
       } else {
-        if (window.cyberAudio) window.cyberAudio.playAlert();
-        if (titleEl) titleEl.textContent = `🗳 ELECTION DEFEAT — NEW MAYOR ELECTED`;
-        if (subEl) subEl.textContent = `JANUARY 1, ${result.year} MUNICIPAL ELECTION • CHOOSE YOUR NEW ROLE`;
-        bodyEl.innerHTML = `
-          <div style="background:rgba(15,28,54,0.92);border:1.5px solid #f43f5e;border-radius:8px;padding:14px;margin-bottom:12px;">
-            <div style="font-size:13px;color:#e2e8f0;margin-bottom:10px;line-height:1.5;">
-              <strong>Mayor ${result.mayorName}</strong> lost the ${result.year} municipal election. New Computer Mayor <strong>Mayor ${result.newAiName}</strong> has taken office at City Hall. Life goes on in <strong>${this.world.cityName}</strong> — choose which role you will transition into:
+        const isResign = Boolean(result.mayorResigned);
+        if (window.cyberAudio) {
+          if (isResign) window.cyberAudio.playUpgrade();
+          else window.cyberAudio.playAlert();
+        }
+        if (titleEl) {
+          titleEl.textContent = isResign
+            ? `🏛 MAYOR ${result.mayorName.toUpperCase()} STEPPED DOWN`
+            : `🗳 ELECTION DEFEAT — NEW MAYOR ELECTED`;
+        }
+        if (subEl) {
+          subEl.textContent = isResign
+            ? `JANUARY 1, ${result.year} END OF TERM • RETIRE INTO PUBLIC LIFE`
+            : `JANUARY 1, ${result.year} MUNICIPAL ELECTION • CHOOSE YOUR NEW ROLE`;
+        }
+        bodyEl.innerHTML = isResign
+          ? `
+            <div style="background:rgba(15,28,54,0.92);border:1.5px solid #38bdf8;border-radius:8px;padding:14px;margin-bottom:12px;">
+              <div style="font-size:13px;color:#e2e8f0;margin-bottom:10px;line-height:1.5;">
+                <strong>Mayor ${result.mayorName}</strong> retired at the end of their term. New Computer Mayor <strong>Mayor ${result.newAiName}</strong> has taken office at City Hall. Confirm your transition into public life in <strong>${this.world.cityName}</strong>:
+              </div>
             </div>
-            <div class="insp-row"><span>Mayor ${result.mayorName} (You):</span> <strong style="color:#f43f5e;font-size:14px;">${result.votePct.toFixed(1)}%</strong></div>
-            <div class="insp-row"><span>Mayor ${result.newAiName} (Winner):</span> <strong style="color:#4ade80;font-size:14px;">${challengerPct.toFixed(1)}% ✓</strong></div>
-          </div>
-        `;
+          `
+          : `
+            <div style="background:rgba(15,28,54,0.92);border:1.5px solid #f43f5e;border-radius:8px;padding:14px;margin-bottom:12px;">
+              <div style="font-size:13px;color:#e2e8f0;margin-bottom:10px;line-height:1.5;">
+                <strong>Mayor ${result.mayorName}</strong> lost the ${result.year} municipal election. New Computer Mayor <strong>Mayor ${result.newAiName}</strong> has taken office at City Hall. Life goes on in <strong>${this.world.cityName}</strong> — choose which role you will transition into:
+              </div>
+              <div class="insp-row"><span>Mayor ${result.mayorName} (You):</span> <strong style="color:#f43f5e;font-size:14px;">${result.votePct.toFixed(1)}%</strong></div>
+              <div class="insp-row"><span>Mayor ${result.newAiName} (Winner):</span> <strong style="color:#4ade80;font-size:14px;">${challengerPct.toFixed(1)}% ✓</strong></div>
+            </div>
+          `;
         actionsEl.innerHTML = `
           <button id="btn-election-switch-bm" class="cyber-btn accent">💼 CONTINUE AS BUSINESS MAN (PLAY NOW)</button>
           <button class="cyber-btn" disabled style="opacity:0.5;cursor:not-allowed;">🚓 CONTINUE AS POLICE CHIEF (COMING SOON)</button>
           <button class="cyber-btn" disabled style="opacity:0.5;cursor:not-allowed;">📰 CONTINUE AS JOURNALIST (COMING SOON)</button>
         `;
-        document.getElementById('btn-election-switch-bm')?.addEventListener('click', () => {
+        const finalizeSwitchToBusinessman = (resumePrevious) => {
           if (window.cyberAudio) window.cyberAudio.playUpgrade();
           modal.classList.add('hidden');
-          // Transition the player to Business Man in this same city while the new AI Mayor takes over City Hall
           this.world.playerRole = 'businessman';
-          this.world.businessmanName = this.world.businessmanName || result.mayorName || 'Vance';
+          this.world.hasPlayedBusinessmanBefore = true;
           this.world.mayorName = result.newAiName || 'Victoria';
           this.world.aiMayorAlignment = result.newAiAlign || (Math.random() < 0.5 ? 'good' : 'corrupt');
-          this.world.businessMoney = Math.max(this.world.businessMoney || 0, CONFIG.BUSINESS_STARTING_CASH || 20000);
           this.world.activeCampaignOptions = {};
           this.world.paidThisMonth = {};
           this.world.campaignMonthsActive = {};
+          if (resumePrevious && this.world.previousPlayerBusinessState) {
+            this.world.restorePlayerBusinessSnapshot();
+          } else {
+            this.world.resetBusinessEmpireForFreshStart(result.mayorName || 'Vance');
+          }
           this.world.selectAICampaignOptions();
           this.world.findHomeResidence();
           this.world.recalculateAll();
@@ -1729,6 +1884,34 @@ class GameUI {
           this.world.speed = 1;
           this.syncSpeedButtons();
           this.updateHUD();
+        };
+
+        document.getElementById('btn-election-switch-bm')?.addEventListener('click', () => {
+          if (this.world.hasPlayedBusinessmanBefore && this.world.previousPlayerBusinessState) {
+            if (window.cyberAudio) window.cyberAudio.playClick();
+            const snap = this.world.previousPlayerBusinessState;
+            const prevCash = Number(snap.businessMoney || 0).toLocaleString();
+            const prevCount = (snap.properties || []).length;
+            if (titleEl) titleEl.textContent = '💼 RETURN TO BUSINESS MAN';
+            if (subEl) subEl.textContent = 'PICK UP YOUR PREVIOUS EMPIRE OR START FRESH';
+            bodyEl.innerHTML = `
+              <div style="background:rgba(15,28,54,0.92);border:1.5px solid #fde047;border-radius:8px;padding:14px;margin-bottom:12px;">
+                <div style="font-size:13px;color:#e2e8f0;margin-bottom:8px;line-height:1.5;">
+                  You previously played as Business Man <strong>${snap.businessmanName || 'Vance'}</strong> in this city. Would you like to resume with your previous cash and buildings, or start fresh?
+                </div>
+                <div class="insp-row"><span>Saved Previous Cash:</span> <strong style="color:#4ade80;">$${prevCash}</strong></div>
+                <div class="insp-row"><span>Saved Owned Properties:</span> <strong style="color:#38bdf8;">${prevCount} Building(s)</strong></div>
+              </div>
+            `;
+            actionsEl.innerHTML = `
+              <button id="btn-bm-resume-prev" class="cyber-btn accent">💼 RESUME PREVIOUS EMPIRE ($${prevCash} • ${prevCount} Properties)</button>
+              <button id="btn-bm-start-fresh" class="cyber-btn primary">🆕 START FRESH AS BUSINESS MAN ($${(CONFIG.BUSINESS_STARTING_CASH || 30000).toLocaleString()})</button>
+            `;
+            document.getElementById('btn-bm-resume-prev')?.addEventListener('click', () => finalizeSwitchToBusinessman(true));
+            document.getElementById('btn-bm-start-fresh')?.addEventListener('click', () => finalizeSwitchToBusinessman(false));
+          } else {
+            finalizeSwitchToBusinessman(false);
+          }
         });
       }
     } else {
@@ -1752,12 +1935,19 @@ class GameUI {
         document.getElementById('btn-election-take-mayor-office')?.addEventListener('click', () => {
           if (window.cyberAudio) window.cyberAudio.playUpgrade();
           modal.classList.add('hidden');
+          // Save the player's Business Man empire so they can choose to resume it if they later lose the Mayor role
+          this.world.savePlayerBusinessSnapshot();
           this.world.playerRole = 'mayor';
           this.world.mayorName = result.mayorName || 'Vance';
           this.world.activeCampaignOptions = {};
           this.world.paidThisMonth = {};
           this.world.campaignMonthsActive = {};
           this.world.mayorStanding = null;
+          // Spawn a fresh AI Business Man to operate in the city while the player governs as Mayor
+          this.world.aiBusinessmanAlignment = Math.random() < 0.5 ? 'good' : 'corrupt';
+          this.world.aiBusinessmanStance = 'neutral';
+          this.world.aiBusinessmanActivity = 'Scouting Properties';
+          this.world.resetBusinessEmpireForFreshStart(this.world.pickRandomAIMayorName(this.world.mayorName));
           this.streetView.indoorMayorX = 0.55;
           this.setGameMode('indoor');
           this.world.speed = 1;

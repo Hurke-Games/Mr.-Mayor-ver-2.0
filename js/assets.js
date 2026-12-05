@@ -145,6 +145,9 @@ function loadGameSprites(onComplete) {
 
     // Indoor Locations (in sprites/backgrounds/Indoor locations/)
     'indoor_mayor_office': "sprites/backgrounds/Indoor locations/Mayor's Office.png",
+    'indoor_bm_home_poor': 'sprites/backgrounds/Indoor locations/Business home Poor.png',
+    'indoor_bm_home_mid': 'sprites/backgrounds/Indoor locations/Business Home Mid.png',
+    'indoor_bm_home_rich': 'sprites/backgrounds/Indoor locations/Business Home Rich.png',
 
     // Storefront & Civic Building Facades
     'comm_1_bakery': 'sprites/buildings/bakery.png',

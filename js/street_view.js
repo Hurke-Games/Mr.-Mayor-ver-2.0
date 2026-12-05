@@ -68,13 +68,16 @@ class StreetExplorationView {
     this.hoveredCorner = null;
     this.inspectedBuildingModal = null;
 
-    // Indoor Location state (e.g. 'mayor_office' between City Map and Street View)
-    this.indoorLocation = null; // null = outdoors on street, 'mayor_office' = inside Mayor's Office
-    this.indoorMayorX = 0.50;   // Normalized X position across the bottom floor (0.09 .. 0.90)
-    this.indoorHoveredTarget = null; // 'wall_map' | 'advisor' | 'exit_door' | null
+    // Indoor Location state ('mayor_office' or 'business_home' between City Map and Street View)
+    this.indoorLocation = null; // null = outdoors on street, 'mayor_office' | 'business_home'
+    this.indoorMayorX = 0.50;   // Normalized X position across the bottom floor (0.08 .. 0.91)
+    this.indoorHoveredTarget = null; // 'wall_map' | 'advisor' | 'exit_door' | 'bm_left_door' | 'bm_tablet' | 'bm_right_door' | null
     this.advisorActiveTab = 'happiness'; // 'happiness' (Tab 1) | 'campaign' (Tab 2)
+    this.bmTabletTab = 'main'; // 'main' | 'politics' | 'police' | 'media'
+    this.mayorCommunityTab = 'main'; // 'main' | 'commerce' | 'police' | 'pr'
     this.onOpenCityMap = null;
     this.onExitToStreet = null;
+    this.onEnterBusinessHome = null;
 
     this.bindEvents();
     this.syncFromCityHall();
@@ -404,6 +407,15 @@ class StreetExplorationView {
       walkIndex: 1,
       animTimer: 0
     };
+
+    // Computer AI Business Man NPC walking the city streets when the player plays as Mayor
+    this.aiBusinessmanNPC = {
+      x: -360,
+      dir: 1,
+      speed: 88,
+      walkIndex: 12,
+      animTimer: 0
+    };
   }
 
   bindEvents() {
@@ -466,11 +478,46 @@ class StreetExplorationView {
           this.openWallMapOptionModal();
           return;
         }
+        if (this.indoorHoveredTarget === 'news_console') {
+          this.openNewsFeedModal();
+          return;
+        }
+        if (this.indoorHoveredTarget === 'community_desk') {
+          this.openMayorCommunityModal();
+          return;
+        }
         if (this.indoorHoveredTarget === 'advisor') {
           this.openElectionDetailsModal();
           return;
         }
         if (this.indoorHoveredTarget === 'exit_door') {
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          if (this.onExitToStreet) this.onExitToStreet();
+          return;
+        }
+        const clickNormX = mx / (this.canvas.width || 1);
+        if (Math.abs(clickNormX - this.indoorMayorX) > 0.02) {
+          this.mayorDir = clickNormX > this.indoorMayorX ? 1 : -1;
+          this.mayorFrame = this.mayorDir > 0 ? 'R' : 'L';
+        }
+        return;
+      }
+
+      if (this.indoorLocation === 'business_home') {
+        if (this.indoorHoveredTarget === 'bm_left_door') {
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          if (this.onOpenCityMap) this.onOpenCityMap();
+          return;
+        }
+        if (this.indoorHoveredTarget === 'bm_tv') {
+          this.openNewsFeedModal();
+          return;
+        }
+        if (this.indoorHoveredTarget === 'bm_tablet') {
+          this.openBusinessTabletModal();
+          return;
+        }
+        if (this.indoorHoveredTarget === 'bm_right_door') {
           if (window.cyberAudio) window.cyberAudio.playUpgrade();
           if (this.onExitToStreet) this.onExitToStreet();
           return;
@@ -520,6 +567,18 @@ class StreetExplorationView {
         this.canvas.style.cursor = 'pointer';
         return;
       }
+      // Desk Holo-Console (City News Feed)
+      if (nx >= 0.295 && nx <= 0.415 && ny >= 0.490 && ny <= 0.755) {
+        this.indoorHoveredTarget = 'news_console';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      // Mayor's Executive Desk (Community & Commerce Menu — pink box)
+      if (nx >= 0.425 && nx <= 0.695 && ny >= 0.485 && ny <= 0.780) {
+        this.indoorHoveredTarget = 'community_desk';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
       // Man on the Right (Election & Campaign Advisor with Tablet + floating callout tag)
       if (nx >= 0.660 && nx <= 0.890 && ny >= 0.320 && ny <= 0.960) {
         this.indoorHoveredTarget = 'advisor';
@@ -529,6 +588,38 @@ class StreetExplorationView {
       // Far Right Office Door (Exit to Street View)
       if (nx >= 0.895 && nx <= 0.998 && ny >= 0.220 && ny <= 0.970) {
         this.indoorHoveredTarget = 'exit_door';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      this.canvas.style.cursor = 'default';
+      return;
+    }
+
+    if (this.indoorLocation === 'business_home') {
+      const nx = mx / (W || 1);
+      const ny = my / (H || 1);
+      this.indoorHoveredTarget = null;
+      // Left Door (Go to Business Man's City Map)
+      if (nx >= 0.000 && nx <= 0.145 && ny >= 0.130 && ny <= 0.985) {
+        this.indoorHoveredTarget = 'bm_left_door';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      // Living Room TV on the Left (City News Feed)
+      if (nx >= 0.165 && nx <= 0.315 && ny >= 0.405 && ny <= 0.690) {
+        this.indoorHoveredTarget = 'bm_tv';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      // Coffee-Table Tablet in the Middle (Open Tablet Screen with Run for Mayor option)
+      if (nx >= 0.390 && nx <= 0.585 && ny >= 0.610 && ny <= 0.885) {
+        this.indoorHoveredTarget = 'bm_tablet';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      // Right Door (Exit back to Street View)
+      if (nx >= 0.865 && nx <= 0.999 && ny >= 0.165 && ny <= 0.985) {
+        this.indoorHoveredTarget = 'bm_right_door';
         this.canvas.style.cursor = 'pointer';
         return;
       }
@@ -565,11 +656,25 @@ class StreetExplorationView {
 
       if (slot.building && slot.building.category !== 'roads') {
         const targetSlot = slot.masterSlot || slot;
-        const doorX = targetSlot.doorWorldX ?? targetSlot.facadeCenterX ?? targetSlot.worldX;
-        if (Math.abs(worldMouseX - doorX) < 60 && my > groundY - 140 && my < groundY) {
-          this.hoveredDoorSlot = targetSlot;
-          this.canvas.style.cursor = 'pointer';
-          return;
+        const isBmTarget =
+          this.world.playerRole === 'businessman' &&
+          (targetSlot.building.isHomeResidence ||
+            (targetSlot.building.category === 'zones' &&
+              (targetSlot.building.zoneType === 'comm' || targetSlot.building.zoneType === 'ind')));
+        if (isBmTarget) {
+          const centerX = targetSlot.facadeCenterX ?? targetSlot.worldX;
+          if (Math.abs(worldMouseX - centerX) < 110 && my > groundY - 360 && my < groundY + 10) {
+            this.hoveredDoorSlot = targetSlot;
+            this.canvas.style.cursor = 'pointer';
+            return;
+          }
+        } else {
+          const doorX = targetSlot.doorWorldX ?? targetSlot.facadeCenterX ?? targetSlot.worldX;
+          if (Math.abs(worldMouseX - doorX) < 60 && my > groundY - 140 && my < groundY) {
+            this.hoveredDoorSlot = targetSlot;
+            this.canvas.style.cursor = 'pointer';
+            return;
+          }
         }
       }
     }
@@ -578,13 +683,32 @@ class StreetExplorationView {
 
   handleInteractKey() {
     if (this.indoorLocation === 'mayor_office') {
-      if (this.indoorMayorX <= 0.28) {
+      if (this.indoorMayorX <= 0.25) {
         this.openWallMapOptionModal();
+      } else if (this.indoorMayorX > 0.25 && this.indoorMayorX <= 0.44) {
+        this.openNewsFeedModal();
+      } else if (this.indoorMayorX > 0.44 && this.indoorMayorX <= 0.68) {
+        this.openMayorCommunityModal();
       } else if (this.indoorMayorX > 0.88) {
         if (window.cyberAudio) window.cyberAudio.playUpgrade();
         if (this.onExitToStreet) this.onExitToStreet();
       } else {
         this.openElectionDetailsModal();
+      }
+      return;
+    }
+
+    if (this.indoorLocation === 'business_home') {
+      if (this.indoorMayorX <= 0.16) {
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        if (this.onOpenCityMap) this.onOpenCityMap();
+      } else if (this.indoorMayorX > 0.16 && this.indoorMayorX <= 0.34) {
+        this.openNewsFeedModal();
+      } else if (this.indoorMayorX >= 0.84) {
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        if (this.onExitToStreet) this.onExitToStreet();
+      } else {
+        this.openBusinessTabletModal();
       }
       return;
     }
@@ -675,7 +799,7 @@ class StreetExplorationView {
       const isChecked = Boolean(this.world.activeCampaignOptions?.[opt.id]);
       const isLockedByOpposite = Boolean(activeCat && activeCat !== opt.category);
       const borderCol = isChecked
-        ? (opt.category === 'moral' ? '#4ade80' : '#f43f5e')
+        ? (opt.category === 'moral' ? '#4ade80' : '#a855f7')
         : 'rgba(56, 189, 248, 0.3)';
       return `
         <label
@@ -689,7 +813,7 @@ class StreetExplorationView {
               data-campaign-id="${opt.id}"
               ${isChecked ? 'checked' : ''}
               ${isLockedByOpposite ? 'disabled' : ''}
-              style="width:17px;height:17px;accent-color:${opt.category === 'moral' ? '#4ade80' : '#f43f5e'};cursor:${isLockedByOpposite ? 'not-allowed' : 'pointer'};"
+              style="width:17px;height:17px;accent-color:${opt.category === 'moral' ? '#4ade80' : '#a855f7'};cursor:${isLockedByOpposite ? 'not-allowed' : 'pointer'};"
             />
             <span style="font-size:12.5px;font-weight:700;color:#ffffff;">${opt.name}</span>
           </div>
@@ -754,9 +878,9 @@ class StreetExplorationView {
               <div class="campaign-options-list">${moralOptionsHtml}</div>
             </div>
 
-            <div class="election-col-box unhappy">
-              <div class="election-col-header" style="color:#f43f5e;">
-                <span>🔴 CORRUPT OPTIONS</span>
+            <div class="election-col-box corrupt">
+              <div class="election-col-header" style="color:#c084fc;">
+                <span>🟣 CORRUPT OPTIONS</span>
                 <span>${activeCat === 'moral' ? '🔒 LOCKED' : 'MONTHLY'}</span>
               </div>
               <div class="campaign-options-list">${corruptOptionsHtml}</div>
@@ -866,7 +990,10 @@ class StreetExplorationView {
     const b = slot.building;
     if (this.world.playerRole === 'businessman') {
       if (b.isHomeResidence) {
-        this.openPortfolioModal();
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        if (this.onEnterBusinessHome) {
+          this.onEnterBusinessHome();
+        }
         return;
       }
       if (b.category === 'zones' && (b.zoneType === 'comm' || b.zoneType === 'ind')) {
@@ -875,7 +1002,7 @@ class StreetExplorationView {
       }
     }
 
-    if (b.id === 'city_hall') {
+    if (b.id === 'city_hall' && this.world.playerRole === 'mayor') {
       if (this.onEnterCityHall) this.onEnterCityHall();
       return;
     }
@@ -946,14 +1073,14 @@ class StreetExplorationView {
         hoverBox.classList.add('corrupt-theme');
         if (isComm) {
           hoverBox.innerHTML = `
-            <div style="font-weight:800;color:#f43f5e;margin-bottom:4px;">🔴 CORRUPT COMMERCIAL CHOICE</div>
+            <div style="font-weight:800;color:#c084fc;margin-bottom:4px;">🟣 CORRUPT COMMERCIAL CHOICE</div>
             <div>• <strong>Monthly Income:</strong> <span style="color:#fde047;">2x Money!</span> (+$${info.corruptIncome.toLocaleString()} / mo)</div>
             <div>• <strong>Work Conditions:</strong> Poor conditions harm Worker & City Morale (-14)</div>
             <div>• <strong>Mayor Reaction:</strong> Corrupt Mayor raises Subsidies; Good Mayor cuts them.</div>
           `;
         } else {
           hoverBox.innerHTML = `
-            <div style="font-weight:800;color:#f43f5e;margin-bottom:4px;">🔴 CORRUPT INDUSTRIAL CHOICE</div>
+            <div style="font-weight:800;color:#c084fc;margin-bottom:4px;">🟣 CORRUPT INDUSTRIAL CHOICE</div>
             <div>• <strong>Monthly Income:</strong> <span style="color:#fde047;">2x Money!</span> (+$${info.corruptIncome.toLocaleString()} / mo)</div>
             <div>• <strong>Pollution:</strong> Rises to <strong>120%</strong> of current pollution</div>
             <div>• <strong>Worker Morale:</strong> Harms Worker & City Morale (-18)</div>
@@ -970,6 +1097,10 @@ class StreetExplorationView {
     if (!info.owned) {
       const netGoodLoan = info.goodIncome - info.estMonthlyLoanPayment;
       const netCorruptLoan = info.corruptIncome - info.estMonthlyLoanPayment;
+      const availCredit = this.world.businessStats?.availableCredit ?? Infinity;
+      const canAffordLoan = this.world.businessMoney >= info.downPayment && info.loanPrincipal <= availCredit;
+      const canAffordCash = this.world.businessMoney >= info.buyCost;
+
       bodyEl.innerHTML = `
         <div class="bm-compact-metrics">
           <div class="bm-metric-line">
@@ -985,7 +1116,7 @@ class StreetExplorationView {
             <strong style="color:#38bdf8;font-size:14px;">$${info.downPayment.toLocaleString()}</strong>
           </div>
           <div class="bm-metric-line">
-            <span>Monthly Loan Payment (80%):</span>
+            <span>Monthly Loan Cost (80%):</span>
             <strong style="color:#f87171;">-$${info.estMonthlyLoanPayment.toLocaleString()} / mo</strong>
           </div>
           <div class="bm-metric-line">
@@ -994,35 +1125,32 @@ class StreetExplorationView {
           </div>
           <div class="bm-metric-line">
             <span>Corrupt Gross / Net Cash Flow:</span>
-            <strong style="color:#f43f5e;">+$${info.corruptIncome.toLocaleString()} (+$${netCorruptLoan.toLocaleString()}/mo)</strong>
+            <strong style="color:#c084fc;">+$${info.corruptIncome.toLocaleString()} (+$${netCorruptLoan.toLocaleString()}/mo)</strong>
           </div>
         </div>
         <div style="font-size:10.5px;color:#94a3b8;text-align:center;margin-bottom:6px;">
-          Finance with 20% Down ($${info.downPayment.toLocaleString()}) — hover to preview city effects:
+          Hover to preview city effects • Buy with 20% Down or Full Cash:
         </div>
         <div class="bm-choice-row">
-          <button id="btn-popup-buy-good" class="bm-choice-btn good">
-            <span class="bm-btn-title">🏦 GOOD (20% DOWN)</span>
-            <span class="bm-btn-sub">Net ${netGoodLoan >= 0 ? '+' : ''}$${netGoodLoan.toLocaleString()}/mo</span>
+          <button id="btn-popup-buy-good" class="bm-choice-btn good ${!canAffordLoan ? 'unaffordable' : ''}" ${!canAffordLoan ? 'aria-disabled="true"' : ''}>
+            <span class="bm-btn-title">🟢 BUY GOOD (20% DOWN)</span>
+            <span class="bm-btn-sub">$${info.downPayment.toLocaleString()}</span>
           </button>
-          <button id="btn-popup-buy-corrupt" class="bm-choice-btn corrupt">
-            <span class="bm-btn-title">🏦 CORRUPT (20% DOWN)</span>
-            <span class="bm-btn-sub">Net +$${netCorruptLoan.toLocaleString()}/mo</span>
+          <button id="btn-popup-buy-corrupt" class="bm-choice-btn corrupt ${!canAffordLoan ? 'unaffordable' : ''}" ${!canAffordLoan ? 'aria-disabled="true"' : ''}>
+            <span class="bm-btn-title">🟣 BUY CORRUPT (20% DOWN)</span>
+            <span class="bm-btn-sub">$${info.downPayment.toLocaleString()}</span>
           </button>
         </div>
-        ${this.world.businessMoney >= info.buyCost
-          ? `<div class="bm-choice-row" style="margin-top:6px;">
-              <button id="btn-popup-cash-good" class="bm-choice-btn good">
-                <span class="bm-btn-title">💵 BUY CASH (GOOD)</span>
-                <span class="bm-btn-sub">+$${info.goodIncome.toLocaleString()}/mo (No Debt)</span>
-              </button>
-              <button id="btn-popup-cash-corrupt" class="bm-choice-btn corrupt">
-                <span class="bm-btn-title">💵 BUY CASH (CORRUPT)</span>
-                <span class="bm-btn-sub">+$${info.corruptIncome.toLocaleString()}/mo (No Debt)</span>
-              </button>
-            </div>`
-          : ''
-        }
+        <div class="bm-choice-row" style="margin-top:6px;">
+          <button id="btn-popup-cash-good" class="bm-choice-btn good ${!canAffordCash ? 'unaffordable' : ''}" ${!canAffordCash ? 'aria-disabled="true"' : ''}>
+            <span class="bm-btn-title">🟢 BUY CASH (GOOD)</span>
+            <span class="bm-btn-sub">$${info.buyCost.toLocaleString()}</span>
+          </button>
+          <button id="btn-popup-cash-corrupt" class="bm-choice-btn corrupt ${!canAffordCash ? 'unaffordable' : ''}" ${!canAffordCash ? 'aria-disabled="true"' : ''}>
+            <span class="bm-btn-title">🟣 BUY CASH (CORRUPT)</span>
+            <span class="bm-btn-sub">$${info.buyCost.toLocaleString()}</span>
+          </button>
+        </div>
       `;
 
       const btnGood = document.getElementById('btn-popup-buy-good');
@@ -1039,15 +1167,15 @@ class StreetExplorationView {
       btnCashCorrupt?.addEventListener('mouseleave', hideHoverEffects);
 
       const handlePopupBuy = (ethics, useLoan) => {
+        if (useLoan && !canAffordLoan) return;
+        if (!useLoan && !canAffordCash) return;
         const res = this.world.buyBusinessAt(tile.x, tile.y, ethics, useLoan);
         if (res.ok) {
           if (window.cyberAudio) window.cyberAudio.playUpgrade();
           this.rebuildStreetCorridor();
           this.updateStreetHUD();
+          if (this.onPropertyUpdated) this.onPropertyUpdated(tile);
           this.openBusinessPropertyPopup(slot);
-        } else {
-          if (window.cyberAudio) window.cyberAudio.playError();
-          alert(res.reason);
         }
       };
 
@@ -1057,6 +1185,10 @@ class StreetExplorationView {
       btnCashCorrupt?.addEventListener('click', () => handlePopupBuy('corrupt', false));
     } else {
       const netNow = info.netCurrentIncome;
+      const availCredit = this.world.businessStats?.availableCredit ?? Infinity;
+      const canAffordUpgrade = this.world.businessMoney >= info.upgradeDownPayment && info.upgradeLoanPrincipal <= availCredit;
+      const canAffordPayoff = this.world.businessMoney >= info.loanBalance;
+
       bodyEl.innerHTML = `
         <div class="bm-compact-metrics">
           <div class="bm-metric-line">
@@ -1079,7 +1211,7 @@ class StreetExplorationView {
           }
           <div class="bm-metric-line">
             <span>Net Monthly Cash Flow:</span>
-            <strong style="color:${netNow >= 0 ? '#4ade80' : '#f43f5e'};font-size:14px;">${netNow >= 0 ? '+' : ''}$${netNow.toLocaleString()} / mo</strong>
+            <strong style="color:${netNow >= 0 ? '#4ade80' : '#f87171'};font-size:14px;">${netNow >= 0 ? '+' : ''}$${netNow.toLocaleString()} / mo</strong>
           </div>
           ${info.canUpgrade
             ? `<div class="bm-metric-line">
@@ -1101,19 +1233,19 @@ class StreetExplorationView {
             <span class="bm-btn-sub">+$${info.goodIncome.toLocaleString()}/mo</span>
           </button>
           <button id="btn-popup-set-corrupt" class="bm-choice-btn corrupt ${info.ethics === 'corrupt' ? 'selected' : ''}">
-            <span class="bm-btn-title">🔴 CORRUPT ${info.ethics === 'corrupt' ? '[ON]' : ''}</span>
+            <span class="bm-btn-title">🟣 CORRUPT ${info.ethics === 'corrupt' ? '[ON]' : ''}</span>
             <span class="bm-btn-sub">+$${info.corruptIncome.toLocaleString()}/mo</span>
           </button>
         </div>
         ${info.canUpgrade
-          ? `<button id="btn-popup-upgrade" class="cyber-btn primary small full-w" style="margin-top:8px;">
-              ⬆ FINANCE UPGRADE TO LEVEL ${info.scale + 1} ($${info.upgradeDownPayment.toLocaleString()} DOWN)
+          ? `<button id="btn-popup-upgrade" class="cyber-btn primary small full-w ${!canAffordUpgrade ? 'unaffordable' : ''}" style="margin-top:8px;">
+              ⬆ UPGRADE TO LEVEL ${info.scale + 1} ($${info.upgradeDownPayment.toLocaleString()})
             </button>`
           : ''
         }
         ${info.loanBalance > 0
-          ? `<button id="btn-popup-payoff" class="cyber-btn small full-w" style="margin-top:6px;">
-              💰 PAY OFF MORTGAGE BALANCE ($${info.loanBalance.toLocaleString()})
+          ? `<button id="btn-popup-payoff" class="cyber-btn small full-w ${!canAffordPayoff ? 'unaffordable' : ''}" style="margin-top:6px;">
+              💰 PAY OFF MORTGAGE ($${info.loanBalance.toLocaleString()})
             </button>`
           : ''
         }
@@ -1130,6 +1262,7 @@ class StreetExplorationView {
         if (this.world.setBusinessEthicsAt(tile.x, tile.y, 'good').ok) {
           if (window.cyberAudio) window.cyberAudio.playClick();
           this.updateStreetHUD();
+          if (this.onPropertyUpdated) this.onPropertyUpdated(tile);
           this.openBusinessPropertyPopup(slot);
         }
       });
@@ -1138,32 +1271,31 @@ class StreetExplorationView {
         if (this.world.setBusinessEthicsAt(tile.x, tile.y, 'corrupt').ok) {
           if (window.cyberAudio) window.cyberAudio.playClick();
           this.updateStreetHUD();
+          if (this.onPropertyUpdated) this.onPropertyUpdated(tile);
           this.openBusinessPropertyPopup(slot);
         }
       });
 
       document.getElementById('btn-popup-upgrade')?.addEventListener('click', () => {
+        if (!canAffordUpgrade) return;
         const res = this.world.upgradeBusinessAt(tile.x, tile.y, true);
         if (res.ok) {
           if (window.cyberAudio) window.cyberAudio.playUpgrade();
           this.rebuildStreetCorridor();
           this.updateStreetHUD();
+          if (this.onPropertyUpdated) this.onPropertyUpdated(tile);
           this.openBusinessPropertyPopup(slot);
-        } else {
-          if (window.cyberAudio) window.cyberAudio.playError();
-          alert(res.reason);
         }
       });
 
       document.getElementById('btn-popup-payoff')?.addEventListener('click', () => {
+        if (!canAffordPayoff) return;
         const res = this.world.payOffBusinessLoanAt(tile.x, tile.y);
         if (res.ok) {
           if (window.cyberAudio) window.cyberAudio.playUpgrade();
           this.updateStreetHUD();
+          if (this.onPropertyUpdated) this.onPropertyUpdated(tile);
           this.openBusinessPropertyPopup(slot);
-        } else {
-          if (window.cyberAudio) window.cyberAudio.playError();
-          alert(res.reason);
         }
       });
     }
@@ -1230,6 +1362,7 @@ class StreetExplorationView {
         }).join('');
 
         if (!info.owned) {
+          const canAffordBuy = this.world.businessMoney >= info.buyCost;
           bizPanel.innerHTML = `
             <div class="bm-action-header">
               <span>💼 ACQUIRE ${isComm ? 'COMMERCIAL' : 'INDUSTRIAL'} ZONE (SCALE L${info.scale})</span>
@@ -1241,19 +1374,20 @@ class StreetExplorationView {
               (AI Mayor ${this.world.mayorName}: <strong>${this.world.aiMayorAlignment.toUpperCase()}</strong>)
             </div>
             <div class="bm-action-grid">
-              <button id="btn-bm-buy-good" class="cyber-btn bm-choice-btn good">
-                <div class="bm-btn-title">🟢 BUY & RUN AS GOOD ($${info.buyCost.toLocaleString()})</div>
-                <div class="bm-btn-sub">Income: +$${info.goodProfit}/mo • ${goodDesc}</div>
+              <button id="btn-bm-buy-good" class="cyber-btn bm-choice-btn good ${!canAffordBuy ? 'unaffordable' : ''}">
+                <div class="bm-btn-title">🟢 BUY & RUN AS GOOD</div>
+                <div class="bm-btn-sub">$${info.buyCost.toLocaleString()}</div>
               </button>
-              <button id="btn-bm-buy-corrupt" class="cyber-btn bm-choice-btn corrupt">
-                <div class="bm-btn-title">🔴 BUY & RUN AS CORRUPT ($${info.buyCost.toLocaleString()})</div>
-                <div class="bm-btn-sub">Income: +$${info.corruptProfit}/mo (2x!) • ${corruptDesc}</div>
+              <button id="btn-bm-buy-corrupt" class="cyber-btn bm-choice-btn corrupt ${!canAffordBuy ? 'unaffordable' : ''}">
+                <div class="bm-btn-title">🟣 BUY & RUN AS CORRUPT</div>
+                <div class="bm-btn-sub">$${info.buyCost.toLocaleString()}</div>
               </button>
             </div>
           `;
 
           document.getElementById('btn-bm-buy-good')?.addEventListener('click', () => {
-            const res = this.world.buyBusinessAt(tile.x, tile.y, 'good');
+            if (!canAffordBuy) return;
+            const res = this.world.buyBusinessAt(tile.x, tile.y, 'good', false);
             if (res.ok) {
               if (window.cyberAudio) window.cyberAudio.playUpgrade();
               this.rebuildStreetCorridor();
@@ -1262,14 +1396,13 @@ class StreetExplorationView {
               this.inspectedBuildingModal.title = zDef ? zDef.name : this.inspectedBuildingModal.title;
               this.renderInteriorModal();
               this.updateStreetHUD();
-            } else {
-              if (window.cyberAudio) window.cyberAudio.playError();
-              alert(res.reason);
+              if (this.onPropertyUpdated) this.onPropertyUpdated(tile);
             }
           });
 
           document.getElementById('btn-bm-buy-corrupt')?.addEventListener('click', () => {
-            const res = this.world.buyBusinessAt(tile.x, tile.y, 'corrupt');
+            if (!canAffordBuy) return;
+            const res = this.world.buyBusinessAt(tile.x, tile.y, 'corrupt', false);
             if (res.ok) {
               if (window.cyberAudio) window.cyberAudio.playUpgrade();
               this.rebuildStreetCorridor();
@@ -1278,9 +1411,7 @@ class StreetExplorationView {
               this.inspectedBuildingModal.title = zDef ? zDef.name : this.inspectedBuildingModal.title;
               this.renderInteriorModal();
               this.updateStreetHUD();
-            } else {
-              if (window.cyberAudio) window.cyberAudio.playError();
-              alert(res.reason);
+              if (this.onPropertyUpdated) this.onPropertyUpdated(tile);
             }
           });
         } else {
@@ -1300,7 +1431,7 @@ class StreetExplorationView {
                 <div class="bm-btn-sub">+$${info.goodProfit}/mo • ${goodDesc}</div>
               </button>
               <button id="btn-bm-set-corrupt" class="cyber-btn bm-choice-btn corrupt ${info.ethics === 'corrupt' ? 'selected' : ''}">
-                <div class="bm-btn-title">🔴 RUN AS CORRUPT ${info.ethics === 'corrupt' ? '[ACTIVE]' : ''}</div>
+                <div class="bm-btn-title">🟣 RUN AS CORRUPT ${info.ethics === 'corrupt' ? '[ACTIVE]' : ''}</div>
                 <div class="bm-btn-sub">+$${info.corruptProfit}/mo (2x!) • ${corruptDesc}</div>
               </button>
             </div>
@@ -1363,7 +1494,7 @@ class StreetExplorationView {
     const bs = this.world.businessStats;
     const netFlow = bs.netMonthlyCashFlow ?? ((bs.monthlyIncome || 0) - (bs.monthlyLoanPayments || 0));
     const mayorAlign = this.world.aiMayorAlignment === 'corrupt' ? 'CORRUPT MAYOR' : 'GOOD / HONEST MAYOR';
-    const alignColor = this.world.aiMayorAlignment === 'corrupt' ? '#f43f5e' : '#4ade80';
+    const alignColor = this.world.aiMayorAlignment === 'corrupt' ? '#c084fc' : '#4ade80';
     const alignHint = this.world.aiMayorAlignment === 'good'
       ? 'Rewards GOOD businesses with higher subsidies; cuts subsidies if you run CORRUPT operations.'
       : 'Rewards CORRUPT businesses with higher subsidies; cuts subsidies if you run GOOD operations.';
@@ -1432,16 +1563,10 @@ class StreetExplorationView {
       <div class="bm-mayor-relation-box">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
           <span>🏛 <strong>AI Mayor ${this.world.mayorName || 'Charles'}</strong>: <strong style="color:${alignColor}">${mayorAlign}</strong></span>
-          <span>Comm Subsidy: <strong>+${this.world.commSubsidy}%</strong> | Ind Subsidy: <strong>+${this.world.indSubsidy}%</strong></span>
+          <span>Corp Tax: <strong style="color:#fb923c">${this.world.corpTaxRate ?? 5}% (-$${(bs.monthlyCorpTax || 0).toLocaleString()}/mo)</strong> | Business Subsidy: <strong style="color:#38bdf8">+${this.world.businessSubsidy || 0}%</strong></span>
         </div>
         <div style="font-size:11px;color:#94a3b8;margin-top:4px;">${alignHint}</div>
-        <div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(56,189,248,0.25);display:flex;justify-content:space-between;align-items:center;gap:10px;">
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:11.5px;font-weight:700;color:#fde047;">
-            <input type="checkbox" id="chk-bm-run-for-mayor" ${this.world.playerRunningForMayor ? 'checked' : ''} style="width:16px;height:16px;accent-color:#fde047;cursor:pointer;" />
-            <span>🗳 Run for Mayor in Next Municipal Election (Jan 1, ${this.world.year % 2 === 1 ? this.world.year + 1 : this.world.year + 2})</span>
-          </label>
-          <span style="font-size:10px;color:#94a3b8;">If AI Mayor loses, you take office as Mayor!</span>
-        </div>
+
       </div>
 
       <div class="bm-portfolio-list-header">OWNED COMMERCIAL & INDUSTRIAL ENTERPRISES (${bs.ownedCount}) • NET WORTH: $${(bs.netWorth || this.world.businessMoney).toLocaleString()}</div>
@@ -1483,20 +1608,986 @@ class StreetExplorationView {
         } else if (act === 'visit') {
           if (window.cyberAudio) window.cyberAudio.playUpgrade();
           modal.classList.add('hidden');
-          this.syncOutsideTile(gx, gy);
-          this.updateStreetHUD();
+          if (this.onVisitStreetTile) {
+            this.onVisitStreetTile(gx, gy);
+          } else {
+            this.syncOutsideTile(gx, gy);
+            this.updateStreetHUD();
+          }
         }
       });
     });
 
-    const chkRunMayor = document.getElementById('chk-bm-run-for-mayor');
-    if (chkRunMayor) {
-      chkRunMayor.addEventListener('change', () => {
-        if (window.cyberAudio) window.cyberAudio.playClick();
-        this.world.playerRunningForMayor = chkRunMayor.checked;
+
+
+    modal.classList.remove('hidden');
+  }
+
+  // Returns the Business Home background PNG key based on the Business Man's cash:
+  // - <= $500,000: Business home Poor.png ('indoor_bm_home_poor')
+  // - $500,000.01 to $5,000,000: Business Home Mid.png ('indoor_bm_home_mid')
+  // - > $5,000,000: Business Home Rich.png ('indoor_bm_home_rich')
+  getBusinessHomeSpriteKey() {
+    const cash = Number(this.world.businessMoney) || 0;
+    if (cash > 5000000) return 'indoor_bm_home_rich';
+    if (cash > 500000) return 'indoor_bm_home_mid';
+    return 'indoor_bm_home_poor';
+  }
+
+  getBusinessHomeTierLabel() {
+    const cash = Number(this.world.businessMoney) || 0;
+    if (cash > 5000000) return 'LUXURY PENTHOUSE';
+    if (cash > 500000) return 'MIDTOWN RESIDENCE';
+    return 'STARTER RESIDENCE';
+  }
+
+  // Opens the Executive Tablet screen when clicking or pressing [E] at the coffee-table tablet inside Business Home
+  openBusinessTabletModal(isOddYearPrompt = false, forceTab = null) {
+    const modal = document.getElementById('bm-tablet-modal');
+    const titleEl = document.getElementById('bm-tablet-title');
+    const subEl = document.getElementById('bm-tablet-subtitle');
+    const bodyEl = document.getElementById('bm-tablet-body');
+    if (!modal || !bodyEl) return;
+    if (window.cyberAudio) window.cyberAudio.playClick();
+
+    if (forceTab === 'main' || forceTab === 'politics') {
+      this.bmTabletTab = forceTab;
+    } else if (isOddYearPrompt) {
+      this.bmTabletTab = 'main';
+    } else if (!this.bmTabletTab) {
+      this.bmTabletTab = 'main';
+    }
+    const activeTab = this.bmTabletTab;
+
+    this.world.recalculateTotals();
+    if (!this.world.bmInfluence) this.world.bmInfluence = this.world.createDefaultBMInfluence();
+    const inf = this.world.bmInfluence;
+    const infCfg = CONFIG.BUSINESS_INFLUENCE || {};
+
+    const bmName = this.world.businessmanName || 'Vance';
+    const isElectionYear = (this.world.year % 2 === 1);
+    const nextElectionYear = isElectionYear ? this.world.year + 1 : this.world.year + 2;
+    const mayorAlign = this.world.aiMayorAlignment === 'corrupt' ? 'CORRUPT MAYOR' : 'GOOD / HONEST MAYOR';
+    const alignColor = this.world.aiMayorAlignment === 'corrupt' ? '#c084fc' : '#4ade80';
+    const publicApproval = this.world.stats.avgMorale ?? this.world.stats.morale ?? 85;
+    const isRunning = Boolean(this.world.playerRunningForMayor);
+
+    const relInfo = this.world.getBusinessMayorAlignmentStatus();
+    let relBadge = 'NEUTRAL';
+    let relColor = '#94a3b8';
+    if (relInfo.relation === 'aligned') {
+      relBadge = 'ALIGNED (COMPOUNDING SUPPORT)';
+      relColor = '#4ade80';
+    } else if (relInfo.relation === 'opposite') {
+      relBadge = 'OPPOSITE ALIGNMENT (MAX 3% SHIFT)';
+      relColor = '#fb923c';
+    }
+
+    if (titleEl) titleEl.textContent = `${bmName.toUpperCase()}'S TABLET`;
+    if (subEl) {
+      subEl.textContent = activeTab === 'politics'
+        ? `${this.getBusinessHomeTierLabel()} // POLITICAL INFLUENCE & LOBBYING`
+        : `${this.getBusinessHomeTierLabel()} // PERSONAL EXECUTIVE TERMINAL`;
+    }
+
+    const oddYearBanner = (isOddYearPrompt || (isRunning && isElectionYear && this.world.month === 1 && this.world.day === 1))
+      ? `<div style="background:rgba(250,204,21,0.14);border:1.5px solid #fde047;border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:11.5px;color:#fef9c3;">
+          📅 <strong>JAN 1, ${this.world.year} — ELECTION YEAR CAMPAIGN LAUNCH:</strong> Select your monthly campaign options below to challenge incumbent Mayor <strong>${this.world.mayorName || 'Charles'}</strong> before the <strong>Jan 1, ${nextElectionYear}</strong> ballot!
+        </div>`
+      : '';
+
+    let campaignSectionHtml = '';
+    // ONLY show the Business Man's challenger campaign options if they checked "Run for Mayor"
+    if (isRunning) {
+      if (isElectionYear) {
+        const bmOptions = this.world.getBusinessCampaignOptions();
+        const activeCat = this.world.getActiveBusinessCampaignCategory();
+        let monthlySpent = 0;
+        for (const opt of bmOptions) {
+          if (this.world.bmActiveCampaignOptions?.[opt.id]) monthlySpent += opt.cost;
+        }
+        const totalSpent = this.world.bmTotalCampaignSpent || 0;
+
+        const renderBmOptionRow = (opt) => {
+          const isChecked = Boolean(this.world.bmActiveCampaignOptions?.[opt.id]);
+          const isLocked = Boolean(activeCat && activeCat !== opt.category);
+          const borderCol = isChecked
+            ? (opt.category === 'moral' ? '#4ade80' : '#a855f7')
+            : 'rgba(56, 189, 248, 0.3)';
+          return `
+            <label
+              class="campaign-option-card"
+              style="cursor:${isLocked ? 'not-allowed' : 'pointer'};opacity:${isLocked ? '0.45' : '1'};border-color:${borderCol};"
+            >
+              <div style="display:flex;align-items:center;gap:10px;flex:1;">
+                <input
+                  type="checkbox"
+                  class="bm-campaign-chk"
+                  data-bm-campaign-id="${opt.id}"
+                  ${isChecked ? 'checked' : ''}
+                  ${isLocked ? 'disabled' : ''}
+                  style="width:17px;height:17px;accent-color:${opt.category === 'moral' ? '#4ade80' : '#a855f7'};cursor:${isLocked ? 'not-allowed' : 'pointer'};"
+                />
+                <span style="font-size:12.5px;font-weight:700;color:#ffffff;">${opt.name}</span>
+              </div>
+              <div style="font-size:12px;font-weight:800;color:#fde047;white-space:nowrap;">
+                $${opt.cost.toLocaleString()} / mo
+              </div>
+            </label>
+          `;
+        };
+
+        const moralHtml = bmOptions.filter(o => o.category === 'moral').map(renderBmOptionRow).join('');
+        const corruptHtml = bmOptions.filter(o => o.category === 'corrupt').map(renderBmOptionRow).join('');
+
+        campaignSectionHtml = `
+          <div class="election-summary-banner three-cols" style="margin-top:10px;">
+            <div class="bm-stat-box">
+              <div class="bm-stat-label">PERSONAL CASH ON HAND</div>
+              <div class="bm-stat-val" style="color:#4ade80;">$${this.world.businessMoney.toLocaleString()}</div>
+            </div>
+            <div class="bm-stat-box">
+              <div class="bm-stat-label">MONTHLY CAMPAIGN SPEND</div>
+              <div class="bm-stat-val" style="color:#38bdf8;">$${monthlySpent.toLocaleString()} / mo</div>
+            </div>
+            <div class="bm-stat-box">
+              <div class="bm-stat-label">TOTAL CAMPAIGN SPENT</div>
+              <div class="bm-stat-val" style="color:#fde047;">$${totalSpent.toLocaleString()}</div>
+            </div>
+          </div>
+
+          <div class="election-campaign-section" style="margin-top:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+              <div style="font-size:11.5px;font-weight:800;color:#fde047;letter-spacing:0.7px;">
+                💵 CHALLENGER CAMPAIGN SPENDING OPTIONS
+              </div>
+              <div style="font-size:10.5px;color:#94a3b8;">
+                Moral & Corrupt tracks are mutually exclusive • Billed monthly from Personal Cash
+              </div>
+            </div>
+
+            <div class="election-happiness-cols" style="margin-bottom:0;">
+              <div class="election-col-box happy">
+                <div class="election-col-header" style="color:#4ade80;">
+                  <span>🟢 MORAL OPTIONS</span>
+                  <span>${activeCat === 'corrupt' ? '🔒 LOCKED' : 'MONTHLY'}</span>
+                </div>
+                <div class="campaign-options-list">${moralHtml}</div>
+              </div>
+
+              <div class="election-col-box corrupt">
+                <div class="election-col-header" style="color:#c084fc;">
+                  <span>🟣 CORRUPT OPTIONS</span>
+                  <span>${activeCat === 'moral' ? '🔒 LOCKED' : 'MONTHLY'}</span>
+                </div>
+                <div class="campaign-options-list">${corruptHtml}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        campaignSectionHtml = `
+          <div class="advisor-non-election-panel" style="margin-top:10px;min-height:84px;padding:14px;">
+            <div class="advisor-non-election-pill">not an election year (campaign options unlock Jan 1, ${this.world.year + 1})</div>
+          </div>
+        `;
+      }
+    }
+
+    // Politics Influence Controls: Support Mayor & Oppose Mayor (can be used simultaneously!)
+    const presets = infCfg.cityDonationPresets || [25000, 100000, 500000];
+    const donateBtnsHtml = presets.map(amt => {
+      const canAfford = this.world.businessMoney >= amt;
+      const lbl = amt >= 1000000 ? `$${(amt / 1000000).toFixed(1)}M` : `$${Math.round(amt / 1000)}K`;
+      return `<button type="button" class="cyber-btn small primary bm-city-donate-btn ${!canAfford ? 'unaffordable' : ''}" data-donate-amt="${amt}" style="flex:1;">+${lbl}</button>`;
+    }).join('');
+
+    const puffCost = this.world.getBusinessInfluenceToggleCost('commissionPuffPieces');
+    const policeEqCost = this.world.getBusinessInfluenceToggleCost('fundPolicePrecinct');
+    const dissentCost = this.world.getBusinessInfluenceToggleCost('encourageDissent');
+    const scandalCost = this.world.getBusinessInfluenceToggleCost('leakScandal');
+    const slowdownCost = this.world.getBusinessInfluenceToggleCost('policeSlowdown');
+
+    const supportTotalCycle = (inf.donateCampaignPaidSum || 0) + (inf.donateCampaignPaidThisMonth || 0);
+    const opposeTotalCycle = (inf.fundOppositionPaidSum || 0) + (inf.fundOppositionPaidThisMonth || 0);
+
+    const supportCampaignHtml = isElectionYear
+      ? `
+        <div class="bm-inf-slider-box">
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;margin-bottom:6px;">
+            <span style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#ffffff;">
+              <input type="checkbox" id="chk-inf-donate-campaign" ${inf.donateCampaignEnabled ? 'checked' : ''} style="width:16px;height:16px;accent-color:#4ade80;cursor:pointer;" />
+              <span>Donate to Mayor's Campaign</span>
+            </span>
+            <strong id="lbl-inf-donate-val" style="color:#4ade80;font-size:12px;">$${(inf.donateCampaignMonthly || 10000).toLocaleString()}/mo</strong>
+          </label>
+          <input type="range" id="rng-inf-donate-campaign" min="100" max="1000000" step="100" value="${inf.donateCampaignMonthly || 10000}" style="width:100%;accent-color:#4ade80;cursor:pointer;" />
+          <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8;margin-top:3px;">
+            <span>$100 – $1,000,000 / mo</span>
+            <span>Cycle Total: <strong style="color:#4ade80;">$${supportTotalCycle.toLocaleString()}</strong></span>
+          </div>
+        </div>
+      `
+      : `<div class="bm-inf-locked-note">Donate to Campaign unlocks during election years (Jan 1, ${this.world.year + 1})</div>`;
+
+    const opposeFundingHtml = isElectionYear
+      ? `
+        <div class="bm-inf-slider-box oppose">
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;margin-bottom:6px;">
+            <span style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#ffffff;">
+              <input type="checkbox" id="chk-inf-fund-opposition" ${inf.fundOppositionEnabled ? 'checked' : ''} style="width:16px;height:16px;accent-color:#f43f5e;cursor:pointer;" />
+              <span>Fund Opposition (Uncapped)</span>
+            </span>
+            <strong style="color:#f43f5e;font-size:12px;">$${(inf.fundOppositionMonthly || 10000).toLocaleString()}/mo</strong>
+          </label>
+          <div style="display:flex;gap:6px;align-items:center;margin-bottom:5px;">
+            <input type="number" id="num-inf-fund-opposition" min="100" step="1000" value="${inf.fundOppositionMonthly || 10000}" style="flex:1;background:rgba(2,6,23,0.9);border:1px solid #f43f5e;color:#fff;padding:4px 8px;font-size:12px;font-weight:700;border-radius:4px;" />
+            <button type="button" id="btn-apply-inf-oppose" class="cyber-btn small danger">SET</button>
+          </div>
+          <div style="display:flex;gap:4px;margin-bottom:4px;">
+            <button type="button" class="cyber-btn small bm-opp-preset" data-opp-amt="10000" style="flex:1;padding:3px 4px;font-size:10px;">$10K</button>
+            <button type="button" class="cyber-btn small bm-opp-preset" data-opp-amt="100000" style="flex:1;padding:3px 4px;font-size:10px;">$100K</button>
+            <button type="button" class="cyber-btn small bm-opp-preset" data-opp-amt="1000000" style="flex:1;padding:3px 4px;font-size:10px;">$1M</button>
+            <button type="button" class="cyber-btn small bm-opp-preset" data-opp-amt="5000000" style="flex:1;padding:3px 4px;font-size:10px;">$5M</button>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8;">
+            <span>No upper cap ($12M = -5% vote)</span>
+            <span>Cycle Total: <strong style="color:#f43f5e;">$${opposeTotalCycle.toLocaleString()}</strong></span>
+          </div>
+        </div>
+      `
+      : `<div class="bm-inf-locked-note">Fund Opposition unlocks during election years (Jan 1, ${this.world.year + 1})</div>`;
+
+    const mainPanelHtml = `
+      <div id="tablet-panel-main">
+        <!-- RUN FOR MAYOR CANDIDACY SECTION -->
+        <div style="background:rgba(15,28,54,0.95);border:1.5px solid ${isRunning ? '#4ade80' : '#fde047'};border-radius:8px;padding:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+            <span style="font-size:12px;font-weight:800;letter-spacing:0.5px;color:#fde047;">🗳 MUNICIPAL ELECTION CANDIDACY</span>
+            <span style="font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:${isRunning ? 'rgba(74,222,128,0.18)' : 'rgba(148,163,184,0.18)'};color:${isRunning ? '#4ade80' : '#cbd5e1'};border:1px solid ${isRunning ? '#4ade80' : 'rgba(148,163,184,0.4)'};">
+              ${isRunning ? '✓ ON THE BALLOT' : 'NOT DECLARED'}
+            </span>
+          </div>
+
+          <label style="display:flex;align-items:center;gap:10px;cursor:pointer;padding:10px;background:rgba(8,18,38,0.85);border:1px solid rgba(56,189,248,0.35);border-radius:6px;">
+            <input type="checkbox" id="chk-tablet-run-for-mayor" ${isRunning ? 'checked' : ''} style="width:18px;height:18px;accent-color:#fde047;cursor:pointer;" />
+            <span style="font-size:13px;font-weight:700;color:#ffffff;">
+              Run for Mayor in Next Municipal Election (Jan 1, ${nextElectionYear})
+            </span>
+          </label>
+
+          <div style="font-size:11.5px;color:#94a3b8;margin-top:8px;line-height:1.45;">
+            When checked, your name is placed on the ballot for the <strong>Jan 1, ${nextElectionYear}</strong> election and challenger campaign options unlock during election years. If incumbent AI Mayor <strong>${this.world.mayorName || 'Charles'}</strong> loses, you take office as Mayor!
+          </div>
+        </div>
+
+        ${campaignSectionHtml}
+      </div>
+    `;
+
+    const politicsPanelHtml = `
+      <div id="tablet-panel-politics">
+        <div class="election-happiness-cols" style="margin-bottom:4px;">
+          <!-- SUPPORT MAYOR COLUMN -->
+          <div class="election-col-box happy">
+            <div class="election-col-header" style="color:#4ade80;">
+              <span>🤝 SUPPORT MAYOR</span>
+              <span>GOODWILL: ${inf.supportGoodwill || 0}%</span>
+            </div>
+
+            <div class="bm-inf-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+                <strong style="font-size:12px;color:#fff;">Donate Funds to City</strong>
+                <span style="font-size:10px;color:#94a3b8;">Total: $${(inf.cityDonationsTotal || 0).toLocaleString()}</span>
+              </div>
+              <div style="font-size:10.5px;color:#94a3b8;margin-bottom:6px;">
+                Transfers cash directly into Mayor's City Funds to support growth & earn tax/subsidy concessions.
+              </div>
+              <div style="display:flex;gap:5px;">${donateBtnsHtml}</div>
+            </div>
+
+            ${supportCampaignHtml}
+
+            <label class="campaign-option-card" style="cursor:pointer;margin-top:7px;border-color:${inf.commissionPuffPieces ? '#4ade80' : 'rgba(56,189,248,0.3)'};">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;">
+                <input type="checkbox" class="bm-inf-toggle" data-inf-key="commissionPuffPieces" ${inf.commissionPuffPieces ? 'checked' : ''} style="width:16px;height:16px;accent-color:#4ade80;cursor:pointer;" />
+                <div>
+                  <div style="font-size:12px;font-weight:700;color:#fff;">📰 Commission Puff Pieces</div>
+                  <div style="font-size:10px;color:#94a3b8;">Positive pro-mayor press & News Feed stories</div>
+                </div>
+              </div>
+              <div style="font-size:11.5px;font-weight:800;color:#fde047;white-space:nowrap;">$${puffCost.toLocaleString()}/mo</div>
+            </label>
+
+            <label class="campaign-option-card" style="cursor:pointer;margin-top:7px;border-color:${inf.fundPolicePrecinct ? '#4ade80' : 'rgba(56,189,248,0.3)'};">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;">
+                <input type="checkbox" class="bm-inf-toggle" data-inf-key="fundPolicePrecinct" ${inf.fundPolicePrecinct ? 'checked' : ''} style="width:16px;height:16px;accent-color:#4ade80;cursor:pointer;" />
+                <div>
+                  <div style="font-size:12px;font-weight:700;color:#fff;">🚓 Fund Police Precinct Equipment</div>
+                  <div style="font-size:10px;color:#94a3b8;">Lowers citywide crime & boosts citizen morale</div>
+                </div>
+              </div>
+              <div style="font-size:11.5px;font-weight:800;color:#fde047;white-space:nowrap;">$${policeEqCost.toLocaleString()}/mo</div>
+            </label>
+          </div>
+
+          <!-- OPPOSE MAYOR COLUMN -->
+          <div class="election-col-box unhappy">
+            <div class="election-col-header" style="color:#f43f5e;">
+              <span>⚔ OPPOSE MAYOR</span>
+              <span>RIVALRY</span>
+            </div>
+
+            <label class="campaign-option-card" style="cursor:pointer;margin-bottom:7px;border-color:${inf.encourageDissent ? '#f43f5e' : 'rgba(56,189,248,0.3)'};">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;">
+                <input type="checkbox" class="bm-inf-toggle" data-inf-key="encourageDissent" ${inf.encourageDissent ? 'checked' : ''} style="width:16px;height:16px;accent-color:#f43f5e;cursor:pointer;" />
+                <div>
+                  <div style="font-size:12px;font-weight:700;color:#fff;">📢 Encourage Dissent</div>
+                  <div style="font-size:10px;color:#94a3b8;">Drains city morale & erodes incumbent vote</div>
+                </div>
+              </div>
+              <div style="font-size:11.5px;font-weight:800;color:#fde047;white-space:nowrap;">$${dissentCost.toLocaleString()}/mo</div>
+            </label>
+
+            ${opposeFundingHtml}
+
+            <label class="campaign-option-card" style="cursor:pointer;margin-top:7px;border-color:${inf.leakScandal ? '#c084fc' : 'rgba(56,189,248,0.3)'};">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;">
+                <input type="checkbox" class="bm-inf-toggle" data-inf-key="leakScandal" ${inf.leakScandal ? 'checked' : ''} style="width:16px;height:16px;accent-color:#c084fc;cursor:pointer;" />
+                <div>
+                  <div style="font-size:12px;font-weight:700;color:#fff;">📰 Leak City Hall Scandal</div>
+                  <div style="font-size:10px;color:#94a3b8;">Breaking News hit pieces & heavy vote erosion</div>
+                </div>
+              </div>
+              <div style="font-size:11.5px;font-weight:800;color:#fde047;white-space:nowrap;">$${scandalCost.toLocaleString()}/mo</div>
+            </label>
+
+            <label class="campaign-option-card" style="cursor:pointer;margin-top:7px;border-color:${inf.policeSlowdown ? '#c084fc' : 'rgba(56,189,248,0.3)'};">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;">
+                <input type="checkbox" class="bm-inf-toggle" data-inf-key="policeSlowdown" ${inf.policeSlowdown ? 'checked' : ''} style="width:16px;height:16px;accent-color:#c084fc;cursor:pointer;" />
+                <div>
+                  <div style="font-size:12px;font-weight:700;color:#fff;">🚓 Orchestrate Police Slowdown</div>
+                  <div style="font-size:10px;color:#94a3b8;">Spikes citywide crime to tank Mayor approval</div>
+                </div>
+              </div>
+              <div style="font-size:11.5px;font-weight:800;color:#fde047;white-space:nowrap;">$${slowdownCost.toLocaleString()}/mo</div>
+            </label>
+          </div>
+        </div>
+      </div>
+    `;
+
+    bodyEl.innerHTML = `
+      ${oddYearBanner}
+      <div style="background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.45);border-radius:8px;padding:10px 12px;margin-bottom:12px;">
+        <div class="insp-row">
+          <span>Personal Cash:</span>
+          <strong style="color:#4ade80;font-size:14px;">$${this.world.businessMoney.toLocaleString()}</strong>
+        </div>
+        <div class="insp-row">
+          <span>Residence Tier:</span>
+          <strong style="color:#7dd3fc;">${this.getBusinessHomeTierLabel()}</strong>
+        </div>
+        <div class="insp-row">
+          <span>Incumbent Mayor:</span>
+          <strong style="color:${alignColor};">AI Mayor ${this.world.mayorName || 'Charles'} (${mayorAlign})</strong>
+        </div>
+        <div class="insp-row">
+          <span>Your Alignment vs. Mayor:</span>
+          <strong style="color:${relColor};">${relBadge}</strong>
+        </div>
+        <div class="insp-row">
+          <span>Mayor Policy & Public Opinion:</span>
+          <span>Corp Tax <strong style="color:#fb923c;">${this.world.corpTaxRate ?? 5}%</strong> • Subsidy <strong style="color:#38bdf8;">${this.world.businessSubsidy || 0}%</strong> • Opinion <strong style="color:#e879f9;">${publicApproval}%</strong></span>
+        </div>
+      </div>
+
+      ${activeTab === 'politics' ? politicsPanelHtml : mainPanelHtml}
+
+      <!-- RESERVED COMING-SOON PANELS (UNSELECTABLE UNTIL POLICE CHIEF & JOURNALIST ROLES LAUNCH) -->
+      <div id="tablet-panel-police" class="hidden" aria-hidden="true">
+        <div class="bm-inf-card">
+          <strong>Self-Interest: Look the Other Way [COMING SOON]</strong>
+          <div>Pay protection money to the Police Chief so Corrupt businesses avoid inspections and investigations.</div>
+        </div>
+      </div>
+      <div id="tablet-panel-media" class="hidden" aria-hidden="true">
+        <div class="bm-inf-card">
+          <strong>Self-Interest: Greenwash / PR Spin [COMING SOON]</strong>
+          <div>Pay journalists to bury pollution & worker complaints from Corrupt factories, halving their morale penalty.</div>
+        </div>
+      </div>
+
+      <!-- BOTTOM 4-MENU DOCK (MAIN + 3 INFLUENCE TABS ABOVE "PUT DOWN TABLET") -->
+      <div class="tablet-influence-dock">
+        <div class="tablet-influence-tabs" style="justify-content:space-between;width:100%;">
+          <button type="button" class="cat-btn ${activeTab === 'main' ? 'active' : ''}" data-tablet-tab="main" style="--cat-color:#fde047;flex:1;justify-content:center;">
+            <span class="cat-icon">🗳</span>
+            <span class="cat-label">MAIN</span>
+          </button>
+          <button type="button" class="cat-btn ${activeTab === 'politics' ? 'active' : ''}" data-tablet-tab="politics" style="--cat-color:#38bdf8;flex:1;justify-content:center;">
+            <span class="cat-icon">🏛</span>
+            <span class="cat-label">POLITICS</span>
+          </button>
+          <button type="button" class="cat-btn tablet-tab-coming-soon" disabled style="flex:1;justify-content:center;" title="Coming Soon: Self-Interest — Look the Other Way (Police Chief Update)">
+            <span class="cat-icon">🚓</span>
+            <span class="cat-label">POLICE (SOON)</span>
+          </button>
+          <button type="button" class="cat-btn tablet-tab-coming-soon" disabled style="flex:1;justify-content:center;" title="Coming Soon: Self-Interest — Greenwash / PR Spin (Journalist Update)">
+            <span class="cat-icon">📰</span>
+            <span class="cat-label">MEDIA (SOON)</span>
+          </button>
+        </div>
+      </div>
+    `;
+
+    // Wire up Bottom Tab Switching (MAIN <-> POLITICS)
+    bodyEl.querySelectorAll('button[data-tablet-tab]').forEach(tabBtn => {
+      tabBtn.addEventListener('click', () => {
+        const nextTab = tabBtn.getAttribute('data-tablet-tab');
+        if (nextTab === this.bmTabletTab) return;
+        this.openBusinessTabletModal(false, nextTab);
+      });
+    });
+
+    // Wire up Donate Funds to City buttons
+    bodyEl.querySelectorAll('button.bm-city-donate-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const amt = Number(btn.getAttribute('data-donate-amt'));
+        const res = this.world.donateFundsToCity(amt);
+        if (res.ok) {
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          this.updateStreetHUD();
+          this.openBusinessTabletModal(false, 'politics');
+        } else {
+          if (window.cyberAudio) window.cyberAudio.playError();
+          alert(res.reason);
+        }
+      });
+    });
+
+    // Wire up Support & Oppose monthly toggles
+    bodyEl.querySelectorAll('input.bm-inf-toggle').forEach(chk => {
+      chk.addEventListener('change', () => {
+        const key = chk.getAttribute('data-inf-key');
+        const res = this.world.setBusinessInfluenceToggle(key, chk.checked);
+        if (res.ok) {
+          if (window.cyberAudio) window.cyberAudio.playClick();
+          this.updateStreetHUD();
+          this.openBusinessTabletModal(false, 'politics');
+        } else {
+          chk.checked = !chk.checked;
+          if (window.cyberAudio) window.cyberAudio.playError();
+          alert(res.reason);
+        }
+      });
+    });
+
+    // Wire up Donate to Campaign (Election Years Only: $100 - $1,000,000/mo slider)
+    const chkDonateCamp = document.getElementById('chk-inf-donate-campaign');
+    const rngDonateCamp = document.getElementById('rng-inf-donate-campaign');
+    const lblDonateVal = document.getElementById('lbl-inf-donate-val');
+    if (rngDonateCamp && lblDonateVal) {
+      rngDonateCamp.addEventListener('input', () => {
+        lblDonateVal.textContent = `$${Number(rngDonateCamp.value).toLocaleString()}/mo`;
+      });
+      rngDonateCamp.addEventListener('change', () => {
+        const amt = Number(rngDonateCamp.value);
+        if (chkDonateCamp && chkDonateCamp.checked) {
+          const res = this.world.setBusinessCampaignFunding('support', true, amt);
+          if (!res.ok) {
+            if (window.cyberAudio) window.cyberAudio.playError();
+            alert(res.reason);
+          }
+          this.updateStreetHUD();
+          this.openBusinessTabletModal(false, 'politics');
+        } else {
+          this.world.bmInfluence.donateCampaignMonthly = amt;
+        }
+      });
+    }
+    if (chkDonateCamp) {
+      chkDonateCamp.addEventListener('change', () => {
+        const amt = rngDonateCamp ? Number(rngDonateCamp.value) : (inf.donateCampaignMonthly || 10000);
+        const res = this.world.setBusinessCampaignFunding('support', chkDonateCamp.checked, amt);
+        if (res.ok) {
+          if (window.cyberAudio) window.cyberAudio.playClick();
+          this.updateStreetHUD();
+          this.openBusinessTabletModal(false, 'politics');
+        } else {
+          chkDonateCamp.checked = !chkDonateCamp.checked;
+          if (window.cyberAudio) window.cyberAudio.playError();
+          alert(res.reason);
+        }
       });
     }
 
+    // Wire up Fund Opposition (Election Years Only: $100 - Infinity/mo uncapped input)
+    const chkFundOpp = document.getElementById('chk-inf-fund-opposition');
+    const numFundOpp = document.getElementById('num-inf-fund-opposition');
+    const btnApplyOpp = document.getElementById('btn-apply-inf-oppose');
+    const applyOppFunding = (enabled, amt) => {
+      const res = this.world.setBusinessCampaignFunding('oppose', enabled, amt);
+      if (res.ok) {
+        if (window.cyberAudio) window.cyberAudio.playClick();
+        this.updateStreetHUD();
+        this.openBusinessTabletModal(false, 'politics');
+      } else {
+        if (window.cyberAudio) window.cyberAudio.playError();
+        alert(res.reason);
+        this.openBusinessTabletModal(false, 'politics');
+      }
+    };
+    if (chkFundOpp) {
+      chkFundOpp.addEventListener('change', () => {
+        const amt = numFundOpp ? Number(numFundOpp.value) : (inf.fundOppositionMonthly || 10000);
+        applyOppFunding(chkFundOpp.checked, amt);
+      });
+    }
+    if (btnApplyOpp && numFundOpp) {
+      btnApplyOpp.addEventListener('click', () => {
+        const amt = Math.max(100, Math.round(Number(numFundOpp.value) || 100));
+        if (chkFundOpp && chkFundOpp.checked) {
+          applyOppFunding(true, amt);
+        } else {
+          this.world.bmInfluence.fundOppositionMonthly = amt;
+          applyOppFunding(true, amt);
+        }
+      });
+    }
+    bodyEl.querySelectorAll('button.bm-opp-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const amt = Number(btn.getAttribute('data-opp-amt'));
+        if (numFundOpp) numFundOpp.value = amt;
+        if (chkFundOpp && chkFundOpp.checked) {
+          applyOppFunding(true, amt);
+        } else {
+          this.world.bmInfluence.fundOppositionMonthly = amt;
+          this.openBusinessTabletModal(false, 'politics');
+        }
+      });
+    });
+
+    // Wire up Run for Mayor checkbox & 6 Challenger Options (Main Tab)
+    const chkTabletRun = document.getElementById('chk-tablet-run-for-mayor');
+    if (chkTabletRun) {
+      chkTabletRun.addEventListener('change', () => {
+        if (window.cyberAudio) window.cyberAudio.playClick();
+        this.world.setPlayerRunningForMayor(chkTabletRun.checked);
+        this.updateStreetHUD();
+        this.openBusinessTabletModal(isOddYearPrompt, 'main');
+      });
+    }
+
+    bodyEl.querySelectorAll('input.bm-campaign-chk').forEach(chk => {
+      chk.addEventListener('change', () => {
+        const optId = chk.getAttribute('data-bm-campaign-id');
+        const res = this.world.toggleBusinessCampaignOption(optId, chk.checked);
+        if (res.ok) {
+          if (window.cyberAudio) window.cyberAudio.playClick();
+          this.updateStreetHUD();
+          this.openBusinessTabletModal(isOddYearPrompt, 'main');
+        } else {
+          chk.checked = !chk.checked;
+          if (window.cyberAudio) window.cyberAudio.playError();
+          alert(res.reason);
+        }
+      });
+    });
+
+    modal.classList.remove('hidden');
+  }
+
+  // Opens the Mayor's Desk Community & Commerce Terminal (4-tab bottom dock mirroring the Business Man's Executive Tablet)
+  openMayorCommunityModal(forceTab = null) {
+    const modal = document.getElementById('mayor-community-modal');
+    const titleEl = document.getElementById('mayor-community-title');
+    const subEl = document.getElementById('mayor-community-subtitle');
+    const bodyEl = document.getElementById('mayor-community-body');
+    if (!modal || !bodyEl) return;
+    if (window.cyberAudio) window.cyberAudio.playClick();
+
+    if (forceTab === 'main' || forceTab === 'commerce') {
+      this.mayorCommunityTab = forceTab;
+    } else if (!this.mayorCommunityTab) {
+      this.mayorCommunityTab = 'main';
+    }
+    const activeTab = this.mayorCommunityTab;
+
+    this.world.recalculateTotals();
+    if (!this.world.mayorCommunity) this.world.mayorCommunity = this.world.createDefaultMayorCommunity();
+    const mc = this.world.mayorCommunity;
+    const mcCfg = CONFIG.MAYOR_COMMUNITY || {};
+
+    const mayorName = this.world.mayorName || 'Charles';
+    const bmName = this.world.businessmanName || 'Vance';
+    const isElectionYear = (this.world.year % 2 === 1);
+    const nextElectionYear = isElectionYear ? this.world.year + 1 : this.world.year + 2;
+    const bmAlign = this.world.aiBusinessmanAlignment === 'corrupt' ? 'CORRUPT' : 'GOOD / ETHICAL';
+    const bmAlignCol = this.world.aiBusinessmanAlignment === 'corrupt' ? '#c084fc' : '#4ade80';
+    const bs = this.world.businessStats || {};
+    const publicOpinion = this.world.stats.avgMorale ?? this.world.stats.morale ?? 85;
+
+    if (titleEl) titleEl.textContent = `MAYOR ${mayorName.toUpperCase()}'S COMMUNITY MENU`;
+    if (subEl) {
+      subEl.textContent = activeTab === 'commerce'
+        ? `${this.world.cityName.toUpperCase()} // COMMERCE POLICY & OVERSIGHT`
+        : `${this.world.cityName.toUpperCase()} // EXECUTIVE GOVERNANCE & RETIREMENT`;
+    }
+
+    const isResigning = Boolean(this.world.mayorResignAtEndOfTerm);
+    const retireRole = this.world.mayorResignRole || 'businessman';
+
+    const mainTabHtml = `
+      <div id="mayor-comm-panel-main">
+        <div style="background:rgba(15,28,54,0.95);border:1.5px solid ${isResigning ? '#f43f5e' : '#38bdf8'};border-radius:8px;padding:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+            <span style="font-size:12px;font-weight:800;letter-spacing:0.5px;color:#7dd3fc;">🏛 END-OF-TERM RESIGNATION & RETIREMENT</span>
+            <span style="font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:${isResigning ? 'rgba(244,63,94,0.18)' : 'rgba(74,222,128,0.18)'};color:${isResigning ? '#f43f5e' : '#4ade80'};border:1px solid ${isResigning ? '#f43f5e' : '#4ade80'};">
+              ${isResigning ? 'STEPPING DOWN JAN 1, ' + nextElectionYear : 'SEEKING RE-ELECTION'}
+            </span>
+          </div>
+
+          <label style="display:flex;align-items:center;gap:10px;cursor:pointer;padding:10px;background:rgba(8,18,38,0.85);border:1px solid rgba(56,189,248,0.35);border-radius:6px;">
+            <input type="checkbox" id="chk-mayor-resign-term" ${isResigning ? 'checked' : ''} style="width:18px;height:18px;accent-color:#f43f5e;cursor:pointer;" />
+            <span style="font-size:13px;font-weight:700;color:#ffffff;">
+              Resign at End of Term (Jan 1, ${nextElectionYear}) & Retire into Public Life
+            </span>
+          </label>
+
+          <div style="margin-top:10px;padding:10px;background:rgba(8,18,38,0.75);border:1px solid rgba(56,189,248,0.25);border-radius:6px;opacity:${isResigning ? '1' : '0.5'};">
+            <div style="font-size:11px;font-weight:800;color:#bae6fd;margin-bottom:8px;letter-spacing:0.5px;">
+              CHOOSE YOUR POST-MAYORAL PUBLIC LIFE ROLE:
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:8px;">
+              <label style="display:flex;align-items:center;gap:6px;padding:8px;background:rgba(15,28,54,0.9);border:1.5px solid ${retireRole === 'businessman' ? '#fde047' : 'rgba(56,189,248,0.3)'};border-radius:6px;cursor:${isResigning ? 'pointer' : 'not-allowed'};">
+                <input type="radio" name="mayor-retire-role" value="businessman" ${retireRole === 'businessman' ? 'checked' : ''} ${!isResigning ? 'disabled' : ''} style="accent-color:#fde047;" />
+                <span style="font-size:11.5px;font-weight:700;color:#fff;">💼 Business Man</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;padding:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(100,116,139,0.35);border-radius:6px;opacity:0.5;cursor:not-allowed;">
+                <input type="radio" name="mayor-retire-role" value="police" disabled />
+                <span style="font-size:11px;font-weight:700;color:#94a3b8;">🚓 Police Chief (Soon)</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;padding:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(100,116,139,0.35);border-radius:6px;opacity:0.5;cursor:not-allowed;">
+                <input type="radio" name="mayor-retire-role" value="journalist" disabled />
+                <span style="font-size:11px;font-weight:700;color:#94a3b8;">📰 Journalist (Soon)</span>
+              </label>
+            </div>
+          </div>
+
+          <div style="font-size:11px;color:#94a3b8;margin-top:8px;line-height:1.45;">
+            When checked, you will step down gracefully on <strong>Jan 1, ${nextElectionYear}</strong> and transition directly into your chosen public-life role while a new AI Mayor takes over City Hall.
+          </div>
+        </div>
+      </div>
+    `;
+
+    const auditCost = mcCfg.cityAudit?.cost ?? 2500;
+    const stdCost = this.world.getMayorCommunityToggleCost('enforceStandards');
+    const weedCost = this.world.getMayorCommunityToggleCost('weedOutCorruption');
+    const freezeCost = this.world.getMayorCommunityToggleCost('permitFreeze');
+    const fakeBizCost = this.world.getMayorCommunityToggleCost('antiBusinessFakeNews');
+    const canAudit = this.world.money >= auditCost;
+
+    const commerceTabHtml = `
+      <div id="mayor-comm-panel-commerce">
+        <div class="election-happiness-cols" style="margin-bottom:4px;">
+          <!-- SUPPORT COMMERCE COLUMN -->
+          <div class="election-col-box happy">
+            <div class="election-col-header" style="color:#4ade80;">
+              <span>🤝 SUPPORT COMMERCE</span>
+              <span>FISCAL LEVERS</span>
+            </div>
+
+            <div class="bm-inf-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <span style="font-size:11.5px;font-weight:700;color:#fff;">Income Tax Rate</span>
+                <strong id="lbl-mc-inc-tax" style="color:#00f5d4;font-size:12px;">${this.world.taxRate}%</strong>
+              </div>
+              <input type="range" id="rng-mc-inc-tax" min="1" max="20" value="${this.world.taxRate}" style="width:100%;accent-color:#00f5d4;cursor:pointer;margin-bottom:8px;" />
+
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <span style="font-size:11.5px;font-weight:700;color:#fff;">Corporate Tax Rate</span>
+                <strong id="lbl-mc-corp-tax" style="color:#fb923c;font-size:12px;">${this.world.corpTaxRate ?? 5}%</strong>
+              </div>
+              <input type="range" id="rng-mc-corp-tax" min="0" max="20" value="${this.world.corpTaxRate ?? 5}" style="width:100%;accent-color:#fb923c;cursor:pointer;margin-bottom:8px;" />
+
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <span style="font-size:11.5px;font-weight:700;color:#fff;">Business Subsidy</span>
+                <strong id="lbl-mc-biz-sub" style="color:#38bdf8;font-size:12px;">${this.world.businessSubsidy || 0}%</strong>
+              </div>
+              <input type="range" id="rng-mc-biz-sub" min="0" max="50" value="${this.world.businessSubsidy || 0}" style="width:100%;accent-color:#38bdf8;cursor:pointer;" />
+            </div>
+
+            <label class="campaign-option-card" style="cursor:pointer;margin-top:7px;border-color:${mc.backroomDeal ? '#a855f7' : 'rgba(56,189,248,0.3)'};">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;">
+                <input type="checkbox" class="mayor-comm-toggle" data-mc-key="backroomDeal" ${mc.backroomDeal ? 'checked' : ''} style="width:16px;height:16px;accent-color:#a855f7;cursor:pointer;" />
+                <div>
+                  <div style="font-size:12px;font-weight:700;color:#fff;">🟣 Backroom Deal / Kickback Pact</div>
+                  <div style="font-size:10px;color:#94a3b8;">Formal 3% corp tax break for 4% monthly kickback & Ally stance</div>
+                </div>
+              </div>
+              <div style="font-size:11px;font-weight:800;color:#c084fc;white-space:nowrap;">PACT</div>
+            </label>
+          </div>
+
+          <!-- COUNTER / REGULATE COMMERCE COLUMN -->
+          <div class="election-col-box unhappy">
+            <div class="election-col-header" style="color:#f43f5e;">
+              <span>⚖ REGULATE & COUNTER</span>
+              <span>${mc.auditClearMonths > 0 ? `AUDIT: ${mc.auditClearMonths}mo` : 'OVERSIGHT'}</span>
+            </div>
+
+            <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <div>
+                <div style="font-size:12px;font-weight:700;color:#fff;">🔍 City Audit / Tax Compliance</div>
+                <div style="font-size:10px;color:#94a3b8;">Strips hidden 3% tax breaks for 12 mo & recovers back taxes</div>
+              </div>
+              <button type="button" id="btn-mc-city-audit" class="cyber-btn small primary ${!canAudit ? 'unaffordable' : ''}" style="white-space:nowrap;">$${auditCost.toLocaleString()}</button>
+            </div>
+
+            <label class="campaign-option-card" style="cursor:pointer;margin-top:7px;border-color:${mc.enforceStandards ? '#4ade80' : 'rgba(56,189,248,0.3)'};">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;">
+                <input type="checkbox" class="mayor-comm-toggle" data-mc-key="enforceStandards" ${mc.enforceStandards ? 'checked' : ''} style="width:16px;height:16px;accent-color:#4ade80;cursor:pointer;" />
+                <div>
+                  <div style="font-size:12px;font-weight:700;color:#fff;">🟢 Enforce Environmental Standards</div>
+                  <div style="font-size:10px;color:#94a3b8;">Halves morale & pollution penalties from Corrupt businesses</div>
+                </div>
+              </div>
+              <div style="font-size:11.5px;font-weight:800;color:#fde047;white-space:nowrap;">$${stdCost.toLocaleString()}/mo</div>
+            </label>
+
+            <label class="campaign-option-card" style="cursor:pointer;margin-top:7px;border-color:${mc.weedOutCorruption ? '#4ade80' : 'rgba(56,189,248,0.3)'};">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;">
+                <input type="checkbox" class="mayor-comm-toggle" data-mc-key="weedOutCorruption" ${mc.weedOutCorruption ? 'checked' : ''} style="width:16px;height:16px;accent-color:#4ade80;cursor:pointer;" />
+                <div>
+                  <div style="font-size:12px;font-weight:700;color:#fff;">🟢 Weed Out Corruption (3%/mo)</div>
+                  <div style="font-size:10px;color:#94a3b8;">3%/mo chance per corrupt biz to bust & fine (${mc.corruptFinesIssued || 0} busts)</div>
+                </div>
+              </div>
+              <div style="font-size:11.5px;font-weight:800;color:#fde047;white-space:nowrap;">$${weedCost.toLocaleString()}/mo</div>
+            </label>
+
+            <label class="campaign-option-card" style="cursor:pointer;margin-top:7px;border-color:${mc.permitFreeze ? '#c084fc' : 'rgba(56,189,248,0.3)'};">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;">
+                <input type="checkbox" class="mayor-comm-toggle" data-mc-key="permitFreeze" ${mc.permitFreeze ? 'checked' : ''} style="width:16px;height:16px;accent-color:#c084fc;cursor:pointer;" />
+                <div>
+                  <div style="font-size:12px;font-weight:700;color:#fff;">🟣 Red Tape / Permit Freeze</div>
+                  <div style="font-size:10px;color:#94a3b8;">Blocks business buys/upgrades & cuts their revenue by 15%</div>
+                </div>
+              </div>
+              <div style="font-size:11.5px;font-weight:800;color:#fde047;white-space:nowrap;">$${freezeCost.toLocaleString()}/mo</div>
+            </label>
+
+            <label class="campaign-option-card" style="cursor:pointer;margin-top:7px;border-color:${mc.antiBusinessFakeNews ? '#c084fc' : 'rgba(56,189,248,0.3)'};">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;">
+                <input type="checkbox" class="mayor-comm-toggle" data-mc-key="antiBusinessFakeNews" ${mc.antiBusinessFakeNews ? 'checked' : ''} style="width:16px;height:16px;accent-color:#c084fc;cursor:pointer;" />
+                <div>
+                  <div style="font-size:12px;font-weight:700;color:#fff;">🟣 Spread Anti-Business Fake News</div>
+                  <div style="font-size:10px;color:#94a3b8;">Citizens avoid their shops (-20% revenue) & News Feed stories</div>
+                </div>
+              </div>
+              <div style="font-size:11.5px;font-weight:800;color:#fde047;white-space:nowrap;">$${fakeBizCost.toLocaleString()}/mo</div>
+            </label>
+          </div>
+        </div>
+      </div>
+    `;
+
+    bodyEl.innerHTML = `
+      <div style="background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.45);border-radius:8px;padding:10px 12px;margin-bottom:12px;">
+        <div class="insp-row">
+          <span>City Treasury:</span>
+          <strong style="color:#4ade80;font-size:14px;">$${this.world.money.toLocaleString()}</strong>
+        </div>
+        <div class="insp-row">
+          <span>Public Opinion & Population:</span>
+          <span><strong style="color:#e879f9;">${publicOpinion}%</strong> • <strong>${this.world.population.toLocaleString()} Citizens</strong></span>
+        </div>
+        <div class="insp-row">
+          <span>Active Business Tycoon:</span>
+          <strong style="color:${bmAlignCol};">Executive ${bmName} (${bmAlign}) • ${bs.ownedCount || 0} Properties</strong>
+        </div>
+      </div>
+
+      ${activeTab === 'commerce' ? commerceTabHtml : mainTabHtml}
+
+      <!-- BOTTOM 4-MENU DOCK (MAIN + COMMERCE + PUBLIC SAFETY [SOON] + PUBLIC RELATIONS [SOON]) -->
+      <div class="tablet-influence-dock">
+        <div class="tablet-influence-tabs" style="justify-content:space-between;width:100%;">
+          <button type="button" class="cat-btn ${activeTab === 'main' ? 'active' : ''}" data-mc-tab="main" style="--cat-color:#fde047;flex:1;justify-content:center;">
+            <span class="cat-icon">🏛</span>
+            <span class="cat-label">MAIN</span>
+          </button>
+          <button type="button" class="cat-btn ${activeTab === 'commerce' ? 'active' : ''}" data-mc-tab="commerce" style="--cat-color:#38bdf8;flex:1;justify-content:center;">
+            <span class="cat-icon">💼</span>
+            <span class="cat-label">COMMERCE</span>
+          </button>
+          <button type="button" class="cat-btn tablet-tab-coming-soon" disabled style="flex:1;justify-content:center;" title="Coming Soon: Police & Public Safety Directives">
+            <span class="cat-icon">🚓</span>
+            <span class="cat-label">PUBLIC SAFETY (SOON)</span>
+          </button>
+          <button type="button" class="cat-btn tablet-tab-coming-soon" disabled style="flex:1;justify-content:center;" title="Coming Soon: Public Relations & Press Directives">
+            <span class="cat-icon">📰</span>
+            <span class="cat-label">PUBLIC RELATIONS (SOON)</span>
+          </button>
+        </div>
+      </div>
+    `;
+
+    // Wire up Bottom Tab Switching
+    bodyEl.querySelectorAll('button[data-mc-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.getAttribute('data-mc-tab');
+        if (nextTab === this.mayorCommunityTab) return;
+        this.openMayorCommunityModal(nextTab);
+      });
+    });
+
+    // Wire up Resign at End of Term checkbox & Role Radio
+    const chkResign = document.getElementById('chk-mayor-resign-term');
+    if (chkResign) {
+      chkResign.addEventListener('change', () => {
+        if (window.cyberAudio) window.cyberAudio.playClick();
+        this.world.mayorResignAtEndOfTerm = chkResign.checked;
+        this.openMayorCommunityModal('main');
+      });
+    }
+    bodyEl.querySelectorAll('input[name="mayor-retire-role"]').forEach(rad => {
+      rad.addEventListener('change', () => {
+        if (rad.checked) {
+          this.world.mayorResignRole = rad.value;
+          this.openMayorCommunityModal('main');
+        }
+      });
+    });
+
+    // Wire up Commerce Tax & Subsidy sliders
+    const rngInc = document.getElementById('rng-mc-inc-tax');
+    const lblInc = document.getElementById('lbl-mc-inc-tax');
+    if (rngInc && lblInc) {
+      rngInc.addEventListener('input', () => {
+        this.world.taxRate = Number(rngInc.value);
+        lblInc.textContent = `${this.world.taxRate}%`;
+        this.world.recalculateAll();
+        this.updateStreetHUD();
+      });
+    }
+    const rngCorp = document.getElementById('rng-mc-corp-tax');
+    const lblCorp = document.getElementById('lbl-mc-corp-tax');
+    if (rngCorp && lblCorp) {
+      rngCorp.addEventListener('input', () => {
+        this.world.corpTaxRate = Number(rngCorp.value);
+        lblCorp.textContent = `${this.world.corpTaxRate}%`;
+        this.world.recalculateAll();
+        this.updateStreetHUD();
+      });
+    }
+    const rngSub = document.getElementById('rng-mc-biz-sub');
+    const lblSub = document.getElementById('lbl-mc-biz-sub');
+    if (rngSub && lblSub) {
+      rngSub.addEventListener('input', () => {
+        this.world.businessSubsidy = Number(rngSub.value);
+        lblSub.textContent = `${this.world.businessSubsidy}%`;
+        this.world.recalculateAll();
+        this.updateStreetHUD();
+      });
+    }
+
+    // Wire up City Audit button
+    document.getElementById('btn-mc-city-audit')?.addEventListener('click', () => {
+      const res = this.world.runMayorCityAudit();
+      if (res.ok) {
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        this.updateStreetHUD();
+        this.openMayorCommunityModal('commerce');
+      } else {
+        if (window.cyberAudio) window.cyberAudio.playError();
+        alert(res.reason);
+      }
+    });
+
+    // Wire up Mayor Community toggles
+    bodyEl.querySelectorAll('input.mayor-comm-toggle').forEach(chk => {
+      chk.addEventListener('change', () => {
+        const key = chk.getAttribute('data-mc-key');
+        const res = this.world.setMayorCommunityToggle(key, chk.checked);
+        if (res.ok) {
+          if (window.cyberAudio) window.cyberAudio.playClick();
+          this.updateStreetHUD();
+          this.openMayorCommunityModal('commerce');
+        } else {
+          chk.checked = !chk.checked;
+          if (window.cyberAudio) window.cyberAudio.playError();
+          alert(res.reason);
+        }
+      });
+    });
+
+    modal.classList.remove('hidden');
+  }
+
+  // Opens the live City News Feed Pop-up Modal (from Mayor's Desk Holo-Console or Business Man's Living Room TV)
+  openNewsFeedModal() {
+    const modal = document.getElementById('news-feed-modal');
+    const badgeEl = document.getElementById('news-feed-badge');
+    const titleEl = document.getElementById('news-feed-title');
+    const subEl = document.getElementById('news-feed-subtitle');
+    const bodyEl = document.getElementById('news-feed-body');
+    if (!modal || !bodyEl) return;
+    if (window.cyberAudio) window.cyberAudio.playClick();
+
+    this.world.recalculateTotals();
+    const feed = this.world.getCityNewsFeed();
+    const city = (this.world.cityName || 'METROVALE').toUpperCase();
+
+    if (badgeEl) {
+      if (feed.isBreaking) {
+        badgeEl.textContent = '🔴 BREAKING NEWS // SPECIAL ELECTION BROADCAST';
+        badgeEl.style.borderColor = '#c084fc';
+        badgeEl.style.color = '#e9d5ff';
+      } else {
+        badgeEl.textContent = `${city} BROADCAST NETWORK // LIVE NEWS FEED`;
+        badgeEl.style.borderColor = '#38bdf8';
+        badgeEl.style.color = '#7dd3fc';
+      }
+    }
+    if (titleEl) {
+      titleEl.textContent = feed.isBreaking ? `BREAKING NEWS — ${city}` : `${city} DAILY NEWS FEED`;
+    }
+    if (subEl) {
+      subEl.textContent = `${this.world.year}.${String(this.world.month).padStart(2, '0')}.${String(this.world.day).padStart(2, '0')} // LIVE METROPOLITAN TELEMETRY & PRESS`;
+    }
+
+    const cardsHtml = feed.headlines.map(h => {
+      let borderCol = 'rgba(56, 189, 248, 0.38)';
+      let bgCol = 'rgba(15, 23, 42, 0.88)';
+      let tagCol = '#7dd3fc';
+      if (h.type === 'pro_mayor') {
+        borderCol = '#4ade80';
+        bgCol = 'rgba(12, 34, 28, 0.92)';
+        tagCol = '#4ade80';
+      } else if (h.type === 'anti_mayor') {
+        borderCol = '#c084fc';
+        bgCol = 'rgba(32, 14, 44, 0.92)';
+        tagCol = '#e879f9';
+      }
+      return `
+        <div style="background:${bgCol};border:1.5px solid ${borderCol};border-radius:7px;padding:11px 13px;margin-bottom:9px;">
+          <div style="font-size:10px;font-weight:800;letter-spacing:0.9px;color:${tagCol};margin-bottom:4px;">
+            ${h.tag}
+          </div>
+          <div style="font-size:13.5px;font-weight:800;color:#ffffff;margin-bottom:4px;line-height:1.35;">
+            ${h.title}
+          </div>
+          <div style="font-size:11.5px;color:#cbd5e1;line-height:1.45;">
+            ${h.body}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    bodyEl.innerHTML = cardsHtml;
     modal.classList.remove('hidden');
   }
 
@@ -1571,8 +2662,8 @@ class StreetExplorationView {
     if (!this.active) return;
     this.time += dt;
 
-    // Indoor Location Mode (Mayor's Office between City Map and Street View)
-    if (this.indoorLocation === 'mayor_office') {
+    // Indoor Location Mode ('mayor_office' or 'business_home' between City Map and Street View)
+    if (this.indoorLocation === 'mayor_office' || this.indoorLocation === 'business_home') {
       let moveDir = 0;
       if (this.keys.left && this.keys.right) {
         moveDir = this.lastKeyPressed === 'L' ? -1 : 1;
@@ -1595,14 +2686,32 @@ class StreetExplorationView {
         this.walkCycle = 0;
       }
 
-      if (this.indoorMayorX <= 0.28) {
-        this.mayorActivity = 'At Wall Map [Click Map or Press E for City Map]';
-      } else if (this.indoorMayorX >= 0.56 && this.indoorMayorX <= 0.88) {
-        this.mayorActivity = 'With Advisor [Click or Press E for Election Details]';
-      } else if (this.indoorMayorX > 0.88) {
-        this.mayorActivity = 'At Office Door [Click or Press E for Street View]';
+      if (this.indoorLocation === 'business_home') {
+        if (this.indoorMayorX <= 0.16) {
+          this.mayorActivity = 'At Left Door [Real Estate Map [E]]';
+        } else if (this.indoorMayorX > 0.16 && this.indoorMayorX <= 0.34) {
+          this.mayorActivity = 'At Living Room TV [Click TV or Press E for News]';
+        } else if (this.indoorMayorX >= 0.84) {
+          this.mayorActivity = 'At Right Door [Exit to Street [E]]';
+        } else if (this.indoorMayorX >= 0.36 && this.indoorMayorX <= 0.64) {
+          this.mayorActivity = 'At Coffee Table [Click Tablet or Press E]';
+        } else {
+          this.mayorActivity = 'Inside Home [Press E for Tablet]';
+        }
       } else {
-        this.mayorActivity = "Inside the Mayor's Office [Press E for Advisor]";
+        if (this.indoorMayorX <= 0.25) {
+          this.mayorActivity = 'At Wall Map [Click Map or Press E for City Map]';
+        } else if (this.indoorMayorX > 0.25 && this.indoorMayorX <= 0.44) {
+          this.mayorActivity = 'At News Console [Click or Press E for News Feed]';
+        } else if (this.indoorMayorX > 0.44 && this.indoorMayorX <= 0.68) {
+          this.mayorActivity = "At Mayor's Desk [Click or Press E for Community Menu]";
+        } else if (this.indoorMayorX > 0.68 && this.indoorMayorX <= 0.88) {
+          this.mayorActivity = 'With Advisor [Click or Press E for Election Details]';
+        } else if (this.indoorMayorX > 0.88) {
+          this.mayorActivity = 'At Office Door [Click or Press E for Street View]';
+        } else {
+          this.mayorActivity = "Inside the Mayor's Office [Press E for Desk]";
+        }
       }
 
       this.updateStreetHUD();
@@ -1718,7 +2827,7 @@ class StreetExplorationView {
     } else if (nearBuilding && nearBuilding.building) {
       const nb = nearBuilding.building;
       if (isBM && nb.isHomeResidence) {
-        this.mayorActivity = 'Outside Residence HQ [Press E for Portfolio]';
+        this.mayorActivity = 'Outside Home [Press E to Return Home]';
       } else if (nb.id === 'city_hall') {
         this.mayorActivity = isBM ? 'Outside City Hall [Press E for Map]' : 'Outside City Hall [Press E]';
       } else if (isBM && nb.category === 'zones' && (nb.zoneType === 'comm' || nb.zoneType === 'ind')) {
@@ -1741,9 +2850,10 @@ class StreetExplorationView {
 
     const bounds = this.getActiveRenderBounds(this.canvas.width || 1280);
 
-    // Animate Computer AI Mayor NPC walking around the street when playing as Business Man
-    if (this.aiMayorNPC) {
-      const npc = this.aiMayorNPC;
+    // Animate Computer AI Mayor NPC (Business Man mode) & AI Business Man NPC (Mayor mode)
+    const activeNpcs = [this.aiMayorNPC, this.aiBusinessmanNPC];
+    for (const npc of activeNpcs) {
+      if (!npc) continue;
       npc.x += npc.dir * npc.speed * dt;
       if (npc.x > maxBound - 80) {
         npc.x = maxBound - 80;
@@ -1967,15 +3077,21 @@ class StreetExplorationView {
         popEl.textContent = `${bs.ownedCount} Owned (${netMo >= 0 ? '+' : ''}$${netMo.toLocaleString()}/mo net)`;
       }
       if (mayorNameEl) mayorNameEl.textContent = `Executive ${bmName}:`;
-      if (btnHomeHq) btnHomeHq.classList.remove('hidden');
-      if (btnEnterHall) btnEnterHall.textContent = '🗺 OWNERSHIP MAP';
+      if (btnHomeHq) {
+        btnHomeHq.textContent = '🏠 RETURN HOME';
+        btnHomeHq.classList.toggle('hidden', Boolean(this.indoorLocation));
+      }
+      if (btnEnterHall) btnEnterHall.classList.add('hidden');
       if (btnHammer) btnHammer.classList.add('hidden');
     } else {
       if (moneyEl) moneyEl.textContent = `$${this.world.money.toLocaleString()}`;
       if (popEl) popEl.textContent = this.world.population.toLocaleString();
       if (mayorNameEl) mayorNameEl.textContent = `Mayor ${mayorName}:`;
       if (btnHomeHq) btnHomeHq.classList.add('hidden');
-      if (btnEnterHall) btnEnterHall.textContent = "🏛 MAYOR'S OFFICE";
+      if (btnEnterHall) {
+        btnEnterHall.textContent = "🏛 MAYOR'S OFFICE";
+        btnEnterHall.classList.toggle('hidden', Boolean(this.indoorLocation));
+      }
       if (btnHammer) btnHammer.classList.remove('hidden');
     }
 
@@ -1984,6 +3100,8 @@ class StreetExplorationView {
     if (streetNameEl) {
       if (this.indoorLocation === 'mayor_office') {
         streetNameEl.textContent = `🏛 INDOORS // MAYOR'S OFFICE (CITY HALL HQ)`;
+      } else if (this.indoorLocation === 'business_home') {
+        streetNameEl.textContent = `🏠 INDOORS // ${bmName.toUpperCase()}'S HOME (${this.getBusinessHomeTierLabel()})`;
       } else {
         streetNameEl.textContent = `${this.headingNames[this.heading]} (${sideLabel}) // SQUARE ${this.world.formatSquare(this.streetOrigin.x, this.streetOrigin.y)}`;
       }
@@ -1998,6 +3116,10 @@ class StreetExplorationView {
 
     if (this.indoorLocation === 'mayor_office') {
       this.renderIndoorMayorOffice(ctx, W, H);
+      return;
+    }
+    if (this.indoorLocation === 'business_home') {
+      this.renderIndoorBusinessHome(ctx, W, H);
       return;
     }
 
@@ -2048,6 +3170,8 @@ class StreetExplorationView {
     this.drawSidewalkPropsAndPedestrians(ctx, groundY);
     if (this.world.playerRole === 'businessman') {
       this.drawAIMayorNPC(ctx, groundY);
+    } else if (this.world.playerRole === 'mayor') {
+      this.drawAIBusinessmanNPC(ctx, groundY);
     }
     this.drawColoringBookMayor(ctx, this.mayorX, groundY);
     this.drawForegroundVehicles(ctx, groundY);
@@ -2110,6 +3234,101 @@ class StreetExplorationView {
     ctx.fillStyle = mapActive ? '#ffffff' : '#bae6fd';
     ctx.textAlign = 'center';
     ctx.fillText(mapLabel, mapTagX + mapTagW * 0.5, mapTagY + 16);
+    ctx.restore();
+
+    // 2.5 Interactive Hotspot 1B: Desk Holo-Console (News Feed — pulses when Breaking Fake News is active!)
+    const moNews = this.world.getCityNewsFeed();
+    const newsNear = this.indoorMayorX > 0.25 && this.indoorMayorX <= 0.45;
+    const newsHover = this.indoorHoveredTarget === 'news_console';
+    const newsActive = newsNear || newsHover;
+    const ncX = Math.round(W * 0.305);
+    const ncY = Math.round(H * 0.520);
+    const ncW = Math.round(W * 0.100);
+    const ncH = Math.round(H * 0.215);
+
+    ctx.save();
+    if (moNews.isBreaking) {
+      const breakPulse = 0.55 + 0.45 * Math.sin(this.time * 7);
+      const breakCol = moNews.antiMayorFakeActive ? '#c084fc' : '#f43f5e';
+      ctx.strokeStyle = breakCol;
+      ctx.lineWidth = newsHover ? 3.2 : 2.4;
+      ctx.shadowColor = breakCol;
+      ctx.shadowBlur = 12 + breakPulse * 14;
+      ctx.strokeRect(ncX, ncY, ncW, ncH);
+      ctx.fillStyle = moNews.antiMayorFakeActive
+        ? `rgba(192, 132, 252, ${0.10 + breakPulse * 0.14})`
+        : `rgba(244, 63, 94, ${0.10 + breakPulse * 0.14})`;
+      ctx.fillRect(ncX, ncY, ncW, ncH);
+    } else if (newsActive) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = newsHover ? 2.6 : 1.8;
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 12;
+      ctx.strokeRect(ncX, ncY, ncW, ncH);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.fillRect(ncX, ncY, ncW, ncH);
+    } else {
+      ctx.strokeStyle = `rgba(56, 189, 248, ${0.22 + pulse * 0.18})`;
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(ncX, ncY, ncW, ncH);
+    }
+
+    const ncLabel = moNews.isBreaking
+      ? '🔴 BREAKING NEWS [Click / E]'
+      : (newsActive ? '📰 CLICK CONSOLE OR [E]: NEWS FEED' : '📰 City News Feed [Click]');
+    ctx.font = 'bold 11px "Segoe UI", sans-serif';
+    const ncTagW = Math.max(150, Math.ceil(ctx.measureText(ncLabel).width) + 16);
+    const ncTagX = Math.round(ncX + ncW * 0.5 - ncTagW * 0.5);
+    const ncTagY = ncY - 30;
+    ctx.fillStyle = moNews.isBreaking ? 'rgba(38, 10, 32, 0.94)' : (newsActive ? 'rgba(8, 28, 56, 0.94)' : 'rgba(10, 22, 42, 0.84)');
+    ctx.strokeStyle = moNews.isBreaking ? '#e879f9' : (newsActive ? '#7dd3fc' : 'rgba(56, 189, 248, 0.6)');
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(ncTagX, ncTagY, ncTagW, 23);
+    ctx.strokeRect(ncTagX, ncTagY, ncTagW, 23);
+    ctx.fillStyle = moNews.isBreaking ? '#fdf4ff' : (newsActive ? '#ffffff' : '#bae6fd');
+    ctx.textAlign = 'center';
+    ctx.fillText(ncLabel, ncTagX + ncTagW * 0.5, ncTagY + 15.5);
+    ctx.restore();
+
+    // 2.75 Interactive Hotspot 1C: Mayor's Executive Desk (Community & Commerce Menu — pink box)
+    const deskNear = this.indoorMayorX > 0.44 && this.indoorMayorX <= 0.68;
+    const deskHover = this.indoorHoveredTarget === 'community_desk';
+    const deskActive = deskNear || deskHover;
+    const dkX = Math.round(W * 0.435);
+    const dkY = Math.round(H * 0.505);
+    const dkW = Math.round(W * 0.250);
+    const dkH = Math.round(H * 0.245);
+
+    ctx.save();
+    if (deskActive) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = deskHover ? 2.8 : 2.0;
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 14;
+      ctx.strokeRect(dkX, dkY, dkW, dkH);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.fillRect(dkX, dkY, dkW, dkH);
+    } else {
+      ctx.strokeStyle = `rgba(56, 189, 248, ${0.22 + pulse * 0.18})`;
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(dkX, dkY, dkW, dkH);
+    }
+
+    const dkLabel = deskActive
+      ? '🏛 CLICK DESK OR [E]: COMMUNITY MENU'
+      : '🏛 Community Menu [Click Desk]';
+    ctx.font = 'bold 11px "Segoe UI", sans-serif';
+    const dkTagW = Math.max(165, Math.ceil(ctx.measureText(dkLabel).width) + 16);
+    const dkTagX = Math.round(dkX + dkW * 0.5 - dkTagW * 0.5);
+    const dkTagY = dkY - 28;
+    ctx.fillStyle = deskActive ? 'rgba(8, 28, 56, 0.94)' : 'rgba(10, 22, 42, 0.84)';
+    ctx.strokeStyle = deskActive ? '#7dd3fc' : 'rgba(56, 189, 248, 0.6)';
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(dkTagX, dkTagY, dkTagW, 23);
+    ctx.strokeRect(dkTagX, dkTagY, dkTagW, 23);
+    ctx.fillStyle = deskActive ? '#ffffff' : '#bae6fd';
+    ctx.textAlign = 'center';
+    ctx.fillText(dkLabel, dkTagX + dkTagW * 0.5, dkTagY + 15.5);
     ctx.restore();
 
     // 3. Interactive Hotspot 2: Man on the Right (Election & Happiness Advisor)
@@ -2183,6 +3402,198 @@ class StreetExplorationView {
     ctx.restore();
   }
 
+  renderIndoorBusinessHome(ctx, W, H) {
+    ctx.save();
+    ctx.fillStyle = '#061224';
+    ctx.fillRect(0, 0, W, H);
+
+    // 1. Draw Full-Screen Business Home Background PNG based on Business Man's cash tier:
+    //    <= $500,000 -> Poor | $500,000.01 - $5,000,000 -> Mid | > $5,000,000 -> Rich
+    const homeSpriteKey = this.getBusinessHomeSpriteKey();
+    const homeImg = window.SPRITES?.buildings?.[homeSpriteKey];
+    if (homeImg && homeImg.complete && homeImg.naturalWidth > 0) {
+      ctx.drawImage(homeImg, 0, 0, W, H);
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(this.time * 4);
+
+    // 2. Interactive Hotspot 1: Left Door -> Business Man's City Map
+    const leftNear = this.indoorMayorX <= 0.20;
+    const leftHover = this.indoorHoveredTarget === 'bm_left_door';
+    const leftActive = leftNear || leftHover;
+    const leftX = Math.round(W * 0.004);
+    const leftY = Math.round(H * 0.148);
+    const leftW = Math.round(W * 0.110);
+    const leftH = Math.round(H * 0.815);
+
+    ctx.save();
+    if (leftActive) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = leftHover ? 3 : 2.2;
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = leftHover ? 18 : 12;
+      ctx.strokeRect(leftX, leftY, leftW, leftH);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.fillRect(leftX, leftY, leftW, leftH);
+    } else {
+      ctx.strokeStyle = `rgba(56, 189, 248, ${0.20 + pulse * 0.16})`;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(leftX, leftY, leftW, leftH);
+    }
+
+    const leftLabel = '🗺 REAL ESTATE MAP [E]';
+    ctx.font = 'bold 11px "Segoe UI", sans-serif';
+    const lw = Math.max(136, Math.ceil(ctx.measureText(leftLabel).width) + 16);
+    const lx = Math.max(10, Math.round(leftX + leftW * 0.5 - lw * 0.5));
+    const ly = Math.max(82, leftY - 28);
+    ctx.fillStyle = leftActive ? 'rgba(8, 28, 56, 0.94)' : 'rgba(10, 22, 42, 0.84)';
+    ctx.strokeStyle = leftActive ? '#7dd3fc' : 'rgba(56, 189, 248, 0.6)';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(lx, ly, lw, 23);
+    ctx.strokeRect(lx, ly, lw, 23);
+    ctx.fillStyle = leftActive ? '#ffffff' : '#bae6fd';
+    ctx.textAlign = 'center';
+    ctx.fillText(leftLabel, lx + lw * 0.5, ly + 15.5);
+    ctx.restore();
+
+    // 2.5 Interactive Hotspot 1B: Living Room TV (News Feed — pulses when Pro-Mayor or Anti-Mayor Fake News is active!)
+    const bmNews = this.world.getCityNewsFeed();
+    const tvNear = this.indoorMayorX > 0.16 && this.indoorMayorX <= 0.34;
+    const tvHover = this.indoorHoveredTarget === 'bm_tv';
+    const tvActive = tvNear || tvHover;
+    const tvX = Math.round(W * 0.180);
+    const tvY = Math.round(H * 0.435);
+    const tvW = Math.round(W * 0.125);
+    const tvH = Math.round(H * 0.225);
+
+    ctx.save();
+    if (bmNews.isBreaking) {
+      const breakPulse = 0.55 + 0.45 * Math.sin(this.time * 7);
+      const breakCol = bmNews.antiMayorFakeActive ? '#c084fc' : '#f43f5e';
+      ctx.strokeStyle = breakCol;
+      ctx.lineWidth = tvHover ? 3.2 : 2.4;
+      ctx.shadowColor = breakCol;
+      ctx.shadowBlur = 12 + breakPulse * 14;
+      ctx.strokeRect(tvX, tvY, tvW, tvH);
+      ctx.fillStyle = bmNews.antiMayorFakeActive
+        ? `rgba(192, 132, 252, ${0.12 + breakPulse * 0.16})`
+        : `rgba(244, 63, 94, ${0.12 + breakPulse * 0.16})`;
+      ctx.fillRect(tvX, tvY, tvW, tvH);
+    } else if (tvActive) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = tvHover ? 2.6 : 1.8;
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 12;
+      ctx.strokeRect(tvX, tvY, tvW, tvH);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.fillRect(tvX, tvY, tvW, tvH);
+    } else {
+      ctx.strokeStyle = `rgba(56, 189, 248, ${0.22 + pulse * 0.18})`;
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(tvX, tvY, tvW, tvH);
+    }
+
+    const tvLabel = bmNews.isBreaking
+      ? '📺 BREAKING NEWS [Click / E]'
+      : (tvActive ? '📺 CLICK TV OR [E]: NEWS FEED' : '📺 City News TV [Click]');
+    ctx.font = 'bold 11px "Segoe UI", sans-serif';
+    const tvTagW = Math.max(145, Math.ceil(ctx.measureText(tvLabel).width) + 16);
+    const tvTagX = Math.round(tvX + tvW * 0.5 - tvTagW * 0.5);
+    const tvTagY = tvY - 30;
+    ctx.fillStyle = bmNews.isBreaking ? 'rgba(38, 10, 32, 0.94)' : (tvActive ? 'rgba(8, 28, 56, 0.94)' : 'rgba(10, 22, 42, 0.84)');
+    ctx.strokeStyle = bmNews.isBreaking ? '#e879f9' : (tvActive ? '#7dd3fc' : 'rgba(56, 189, 248, 0.6)');
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(tvTagX, tvTagY, tvTagW, 23);
+    ctx.strokeRect(tvTagX, tvTagY, tvTagW, 23);
+    ctx.fillStyle = bmNews.isBreaking ? '#fdf4ff' : (tvActive ? '#ffffff' : '#bae6fd');
+    ctx.textAlign = 'center';
+    ctx.fillText(tvLabel, tvTagX + tvTagW * 0.5, tvTagY + 15.5);
+    ctx.restore();
+
+    // 3. Interactive Hotspot 2: Tablet on the Coffee Table -> Run for Mayor & Executive Options
+    const tabNear = this.indoorMayorX >= 0.36 && this.indoorMayorX <= 0.64;
+    const tabHover = this.indoorHoveredTarget === 'bm_tablet';
+    const tabActive = tabNear || tabHover;
+    const tabX = Math.round(W * 0.465);
+    const tabY = Math.round(H * 0.698);
+    const tabW = Math.round(W * 0.056);
+    const tabH = Math.round(H * 0.066);
+
+    ctx.save();
+    ctx.strokeStyle = tabActive ? '#fde047' : `rgba(56, 189, 248, ${0.42 + pulse * 0.35})`;
+    ctx.lineWidth = tabActive ? 2.5 : 1.8;
+    ctx.shadowColor = tabActive ? '#fde047' : '#38bdf8';
+    ctx.shadowBlur = tabActive ? 16 : 8;
+    ctx.strokeRect(tabX, tabY, tabW, tabH);
+    if (tabActive) {
+      ctx.fillStyle = 'rgba(253, 224, 71, 0.12)';
+      ctx.fillRect(tabX, tabY, tabW, tabH);
+    }
+
+    const tabLabel = tabActive
+      ? '📱 CLICK TABLET OR PRESS [E]: RUN FOR MAYOR & OPTIONS'
+      : '📱 Executive Tablet [Click / E]';
+    ctx.font = 'bold 11.5px "Segoe UI", sans-serif';
+    const tw = Math.max(185, Math.ceil(ctx.measureText(tabLabel).width) + 18);
+    const tx = Math.round(tabX + tabW * 0.5 - tw * 0.5);
+    const ty = tabY - 34;
+    ctx.fillStyle = tabActive ? 'rgba(30, 24, 10, 0.94)' : 'rgba(10, 22, 42, 0.88)';
+    ctx.strokeStyle = tabActive ? '#fde047' : '#38bdf8';
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(tx, ty, tw, 24);
+    ctx.strokeRect(tx, ty, tw, 24);
+    ctx.fillStyle = tabActive ? '#fef08a' : '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(tabLabel, tx + tw * 0.5, ty + 16);
+    ctx.restore();
+
+    // 4. Interactive Hotspot 3: Right Door -> Exit back to Street View
+    const rightNear = this.indoorMayorX >= 0.84;
+    const rightHover = this.indoorHoveredTarget === 'bm_right_door';
+    const rightActive = rightNear || rightHover;
+    const rightX = Math.round(W * 0.892);
+    const rightY = Math.round(H * 0.180);
+    const rightW = Math.round(W * 0.102);
+    const rightH = Math.round(H * 0.785);
+
+    ctx.save();
+    if (rightActive) {
+      ctx.strokeStyle = '#4ade80';
+      ctx.lineWidth = rightHover ? 2.8 : 2.2;
+      ctx.shadowColor = '#4ade80';
+      ctx.shadowBlur = 14;
+      ctx.strokeRect(rightX, rightY, rightW, rightH);
+      ctx.fillStyle = 'rgba(74, 222, 128, 0.08)';
+      ctx.fillRect(rightX, rightY, rightW, rightH);
+    } else {
+      ctx.strokeStyle = `rgba(74, 222, 128, ${0.20 + pulse * 0.16})`;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(rightX, rightY, rightW, rightH);
+    }
+
+    const rightLabel = rightActive ? '🚶 EXIT TO STREET [Click / E]' : '🚶 STREET DOOR';
+    ctx.font = 'bold 11px "Segoe UI", sans-serif';
+    const rw = Math.ceil(ctx.measureText(rightLabel).width) + 16;
+    const rx = Math.min(W - rw - 10, Math.round(rightX + rightW * 0.5 - rw * 0.5));
+    const ry = Math.max(82, rightY - 28);
+    ctx.fillStyle = rightActive ? 'rgba(10, 28, 42, 0.94)' : 'rgba(10, 22, 42, 0.84)';
+    ctx.strokeStyle = rightActive ? '#4ade80' : 'rgba(74, 222, 128, 0.6)';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(rx, ry, rw, 23);
+    ctx.strokeRect(rx, ry, rw, 23);
+    ctx.fillStyle = rightActive ? '#4ade80' : '#bbf7d0';
+    ctx.textAlign = 'center';
+    ctx.fillText(rightLabel, rx + rw * 0.5, ry + 15.5);
+    ctx.restore();
+
+    // 5. Draw Business Man Running Back and Forth Across the Bottom Floor (exact same scale & footY as Mayor's Office)
+    const playerPx = Math.round(this.indoorMayorX * W);
+    const playerFootY = Math.round(H * 0.975);
+    this.drawIndoorMayor(ctx, playerPx, playerFootY, H);
+
+    ctx.restore();
+  }
+
   drawIndoorMayor(ctx, x, footY, H) {
     const frameKey = this.mayorFrame || 'R';
     const frameImg = window.SPRITES?.mayor?.[frameKey];
@@ -2216,8 +3627,12 @@ class StreetExplorationView {
       ctx.restore();
     }
 
-    // Status tag beside Mayor's feet
-    const mayorLabel = `Mayor ${this.world.mayorName || 'Charles'}: ${this.mayorActivity}`;
+    // Status tag beside Player's feet
+    const isBM = this.world.playerRole === 'businessman';
+    const roleTitle = isBM
+      ? `Executive ${this.world.businessmanName || 'Vance'}`
+      : `Mayor ${this.world.mayorName || 'Charles'}`;
+    const mayorLabel = `${roleTitle}: ${this.mayorActivity}`;
     ctx.font = 'bold 11.5px "Segoe UI", sans-serif';
     const tagW = Math.max(155, Math.ceil(ctx.measureText(mayorLabel).width) + 16);
     const tagX = x > (this.canvas.width * 0.72) ? -tagW - 36 : 36;
@@ -2323,15 +3738,19 @@ class StreetExplorationView {
       mCtx.fillRect(cwPx + cellW * 0.2, cwPy + cellH * 0.2, cellW * 0.6, cellH * 0.6);
     }
 
-    // 2.5 When playing as Business Man, draw AI Mayor NPC dot on the top-down minimap
-    if (this.world.playerRole === 'businessman' && this.aiMayorNPC) {
-      const npcSlotFloat = this.aiMayorNPC.x / this.slotWidth;
+    // 2.5 Draw AI Mayor NPC dot (when Business Man) or AI Business Man NPC dot (when Mayor) on top-down minimap
+    const activeAiNpc = this.world.playerRole === 'businessman' ? this.aiMayorNPC : this.aiBusinessmanNPC;
+    if (activeAiNpc) {
+      const npcSlotFloat = activeAiNpc.x / this.slotWidth;
       const npcGX = this.streetOrigin.x + fwd.dx * npcSlotFloat;
       const npcGY = this.streetOrigin.y + fwd.dy * npcSlotFloat;
       const npcPx = (npcGX + 0.5 - startX) * cellW;
       const npcPy = (npcGY + 0.5 - startY) * cellH;
+      const isCorruptAi = this.world.playerRole === 'businessman'
+        ? this.world.aiMayorAlignment === 'corrupt'
+        : this.world.aiBusinessmanAlignment === 'corrupt';
       mCtx.save();
-      mCtx.fillStyle = this.world.aiMayorAlignment === 'corrupt' ? '#f43f5e' : '#facc15';
+      mCtx.fillStyle = isCorruptAi ? '#a855f7' : '#facc15';
       mCtx.strokeStyle = '#ffffff';
       mCtx.lineWidth = 1.2;
       mCtx.beginPath();
@@ -2787,9 +4206,9 @@ class StreetExplorationView {
   getDoorPromptLabel(slot) {
     const b = slot.building;
     if (!b) return 'ENTER [E]';
-    if (b.id === 'city_hall') return "MAYOR'S OFFICE [E]";
+    if (b.id === 'city_hall') return this.world.playerRole === 'mayor' ? "MAYOR'S OFFICE [E]" : 'ENTER [E]';
     if (this.world.playerRole === 'businessman') {
-      if (b.isHomeResidence) return 'PORTFOLIO HQ [E]';
+      if (b.isHomeResidence) return 'RETURN HOME [E]';
       if (b.category === 'zones' && (b.zoneType === 'comm' || b.zoneType === 'ind')) {
         return b.ownedByPlayer ? 'MANAGE BIZ [E]' : 'BUY ZONE [E]';
       }
@@ -2807,7 +4226,7 @@ class StreetExplorationView {
     let bgCol = 'rgba(10, 22, 42, 0.92)';
 
     if (b.isHomeResidence) {
-      badgeText = `🏠 ${(this.world.businessmanName || 'VANCE').toUpperCase()}'S RESIDENCE HQ [E]`;
+      badgeText = `🏠 ${(this.world.businessmanName || 'VANCE').toUpperCase()}'S HOME — RETURN HOME [E]`;
       borderCol = '#facc15';
     } else if (b.category === 'zones' && (b.zoneType === 'comm' || b.zoneType === 'ind')) {
       const info = this.world.getBusinessPropertyInfo(slot.tile);
@@ -2816,7 +4235,7 @@ class StreetExplorationView {
         const profit = b.businessEthics === 'corrupt' ? info.corruptProfit : info.goodProfit;
         const modeTag = b.businessEthics === 'corrupt' ? 'CORRUPT 2X' : 'GOOD';
         badgeText = `★ OWNED L${info.scale} (${modeTag}) • +$${profit}/MO`;
-        borderCol = b.businessEthics === 'corrupt' ? '#f43f5e' : '#4ade80';
+        borderCol = b.businessEthics === 'corrupt' ? '#a855f7' : '#4ade80';
       } else {
         badgeText = `FOR SALE: $${info.buyCost.toLocaleString()} (SCALE L${info.scale}) [E]`;
         borderCol = '#fbbf24';
@@ -3308,11 +4727,11 @@ class StreetExplorationView {
     ctx.save();
     ctx.translate(npc.x, footY);
 
-    const alignColor = this.world.aiMayorAlignment === 'corrupt' ? '#f43f5e' : '#facc15';
+    const alignColor = this.world.aiMayorAlignment === 'corrupt' ? '#a855f7' : '#facc15';
     ctx.save();
     ctx.strokeStyle = alignColor;
     ctx.fillStyle = this.world.aiMayorAlignment === 'corrupt'
-      ? 'rgba(244, 63, 94, 0.25)'
+      ? 'rgba(168, 85, 247, 0.25)'
       : 'rgba(250, 204, 21, 0.25)';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -3329,6 +4748,54 @@ class StreetExplorationView {
     const npcLabel = `AI Mayor ${this.world.mayorName || 'Charles'} (${alignTag}): Running the City`;
     ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
     const tw = Math.max(150, Math.ceil(ctx.measureText(npcLabel).width) + 14);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.strokeStyle = alignColor;
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(-tw * 0.5, -138, tw, 20);
+    ctx.strokeRect(-tw * 0.5, -138, tw, 20);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(npcLabel, 0, -124);
+    ctx.restore();
+  }
+
+  drawAIBusinessmanNPC(ctx, groundY) {
+    if (!this.aiBusinessmanNPC) return;
+    const bounds = this.getActiveRenderBounds(this.canvas.width || 1280);
+    const npc = this.aiBusinessmanNPC;
+    if (npc.x < bounds.minX - 90 || npc.x > bounds.maxX + 90) return;
+
+    const footY = groundY + 21;
+    const idx = Math.max(1, Math.min(36, npc.walkIndex || 1));
+    const frameKey = npc.dir > 0 ? `${idx}R` : `L${idx}`;
+    const frameImg = window.SPRITES?.mayor?.[frameKey] || window.SPRITES?.mayor?.['R'];
+
+    ctx.save();
+    ctx.translate(npc.x, footY);
+
+    const isCorrupt = this.world.aiBusinessmanAlignment === 'corrupt';
+    const alignColor = isCorrupt ? '#a855f7' : '#facc15';
+    ctx.save();
+    ctx.strokeStyle = alignColor;
+    ctx.fillStyle = isCorrupt
+      ? 'rgba(168, 85, 247, 0.25)'
+      : 'rgba(250, 204, 21, 0.25)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 26, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    if (frameImg && frameImg.complete && frameImg.naturalWidth > 0) {
+      this.drawMayorSpriteNormalized(ctx, frameImg, frameKey, 1.0);
+    }
+
+    const alignTag = isCorrupt ? 'Corrupt' : 'Good';
+    const actText = this.world.aiBusinessmanActivity || 'Scouting Properties';
+    const npcLabel = `AI Executive ${this.world.businessmanName || 'Vance'} (${alignTag}): ${actText}`;
+    ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
+    const tw = Math.max(160, Math.ceil(ctx.measureText(npcLabel).width) + 14);
     ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
     ctx.strokeStyle = alignColor;
     ctx.lineWidth = 1.5;

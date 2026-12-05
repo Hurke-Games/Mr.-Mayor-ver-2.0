@@ -5,7 +5,8 @@ const CONFIG = {
   TILE_WIDTH: 64,
   TILE_HEIGHT: 32,
   STARTING_CASH: 5000,
-  DEFAULT_TAX_RATE: 9, // 9%
+  DEFAULT_TAX_RATE: 9, // 9% Income Tax
+  DEFAULT_CORP_TAX_RATE: 5, // 5% Corporate Tax (0-5% has no election penalty)
 
   // Zone Level Capacities & Visual Names
   ZONE_LEVELS: {
@@ -41,6 +42,34 @@ const CONFIG = {
     annualInterestRate: 0.065, // 6.5% APR commercial mortgage
     termMonths: 240,       // 20-year amortization
     maxLtvCollateralMult: 4.5 // Max total debt allowed relative to Net Worth / Equity
+  },
+  // Business Man Mayoral Campaign Multipliers (easy to tune up/down!)
+  BUSINESS_CAMPAIGN: {
+    costMultiplier: 4,     // 4x the Mayor's monthly campaign cost
+    impactMultiplier: 5    // 5x the Mayor's monthly election vote impact
+  },
+  // Business Man Political Influence Configuration (Politics / Police / Media)
+  BUSINESS_INFLUENCE: {
+    campaignDollarsPer5Pct: 12000000, // $12,000,000 net = 5% vote swing ($1M/mo for 12 months)
+    donateCampaignMin: 100,
+    donateCampaignMax: 1000000,
+    fundOppositionMin: 100,           // No upper cap (infinite spend allowed)
+    cityDonationPresets: [25000, 100000, 500000],
+    oppositeAlignmentMaxShift: 3,     // Max 3% policy shift when opposite alignment
+    commissionPuffPieces: { cost: 12000, monthlyVoteMod: 0.15 },
+    fundPolicePrecinct: { cost: 15000, crimeDelta: -12 },
+    encourageDissent: { cost: 15000, moraleDelta: -6, monthlyVoteMod: 0.15 },
+    leakCityHallScandal: { cost: 20000, monthlyVoteMod: 0.25 },
+    orchestratePoliceSlowdown: { cost: 18000, crimeDelta: 18 }
+  },
+  // Mayor Community & Commerce Executive Actions (tunable!)
+  MAYOR_COMMUNITY: {
+    cityAudit: { cost: 2500, clearMonths: 12 },                        // One-time audit: strips silent 3% tax break for 12 months
+    enforceStandards: { cost: 1200 },                                  // Monthly (Moral): halves corrupt business morale & pollution penalties
+    weedOutCorruption: { cost: 1500, detectChance: 0.03, fineBaseMult: 8 }, // Monthly (Moral): 3%/mo per corrupt biz -> fine = 8x baseIncome (does not go to City Funds)
+    permitFreeze: { cost: 1800, incomePenaltyPct: 0.15 },              // Monthly (Corrupt): blocks buying/upgrading & -15% business revenue
+    antiBusinessFakeNews: { cost: 2200, incomePenaltyPct: 0.20 },      // Monthly (Corrupt): -20% business revenue & anti-business News Feed stories
+    backroomDeal: { kickbackPct: 0.04, taxBreakPct: 3 }                // Toggle (Corrupt): formal 3% corp tax break in exchange for 4% monthly kickback to City Funds
   },
   BUSINESS_SCALES: {
     comm: {
@@ -469,10 +498,9 @@ const CONFIG = {
   ],
 
   BUSINESS_OVERLAYS: [
-    { id: 'none', name: 'Ownership & For Sale', key: '1', color: '#4ade80' },
-    { id: 'biz_profit', name: 'Monthly Profit Heatmap', key: '2', color: '#facc15' },
-    { id: 'biz_scale', name: 'Building Scale (L1–L4)', key: '3', color: '#38bdf8' },
-    { id: 'biz_climate', name: 'Ethics & Subsidy Climate', key: '4', color: '#e879f9' }
+    { id: 'none', name: 'For Sale', key: '1', color: '#ffffff' },
+    { id: 'biz_upgradable', name: 'Upgradable', key: '2', color: '#fb923c' },
+    { id: 'biz_owned', name: 'Owned', key: '3', color: '#4ade80' }
   ]
 };
 

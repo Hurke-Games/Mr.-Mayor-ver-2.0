@@ -6,14 +6,19 @@ class CityWorld {
     this.mayorName = 'Charles';
     this.playerRole = 'mayor'; // 'mayor' or 'businessman'
     this.businessmanName = 'Vance';
-    this.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 20000;
-    this.aiMayorAlignment = 'good'; // 'good' or 'corrupt'
-    this.commSubsidy = 0; // 0% to 50% Commercial Subsidy (speeds growth & boosts output)
-    this.indSubsidy = 0;  // 0% to 50% Industrial Subsidy (speeds growth & boosts output)
+    this.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 30000;
+    this.aiMayorAlignment = Math.random() < 0.5 ? 'good' : 'corrupt'; // 'good' or 'corrupt'
+    this.aiBusinessmanAlignment = Math.random() < 0.5 ? 'good' : 'corrupt'; // 'good' or 'corrupt'
+    this.aiBusinessmanStance = 'neutral'; // 'ally' | 'hedger' | 'rival' | 'neutral'
+    this.aiBusinessmanActivity = 'Scouting Properties';
+    this.hasPlayedBusinessmanBefore = false;
+    this.previousPlayerBusinessState = null;
+    this.businessSubsidy = 0; // 0% to 50% merged Commercial & Industrial Business Subsidy
     this.homeResidence = { x: 19, y: 25 };
 
     this.money = CONFIG.STARTING_CASH;
-    this.taxRate = CONFIG.DEFAULT_TAX_RATE;
+    this.taxRate = CONFIG.DEFAULT_TAX_RATE; // Income Tax Rate (1% to 20%)
+    this.corpTaxRate = CONFIG.DEFAULT_CORP_TAX_RATE ?? 5; // Corporate Tax Rate (0% to 20%, paid by Business Man to City Funds)
     this.population = 0;
     this.commercialJobs = 0;
     this.industrialJobs = 0;
@@ -29,6 +34,7 @@ class CityWorld {
       indIncome: 0,
       monthlyIncome: 0,
       monthlyLoanPayments: 0,
+      monthlyCorpTax: 0,
       netMonthlyCashFlow: 0,
       totalDebt: 0,
       creditLimit: 150000,
@@ -52,6 +58,7 @@ class CityWorld {
     // Financial & Grid Statistics
     this.stats = {
       taxIncome: 0,
+      corpTaxIncome: 0,
       upkeepCost: 0,
       netTrend: 0,
       powerGenerated: 0,
@@ -80,8 +87,22 @@ class CityWorld {
     this.campaignMonthsActive = {};  // { [optionId]: number (0..12) } months active during the 12-month cycle
     this.totalCampaignSpent = 0;
     this.playerRunningForMayor = false; // When player in another role (e.g. Business Man) runs for Mayor
-    this.pendingOddYearAdvisorPrompt = false; // Jan 1 of odd years: drag Mayor to advisor, pause & show menu
-    this.pendingElectionResult = null;        // Jan 1 of even years: election outcome payload
+    this.bmActiveCampaignOptions = {};  // Business Man challenger campaign options
+    this.bmPaidThisMonth = {};
+    this.bmCampaignMonthsActive = {};
+    this.bmTotalCampaignSpent = 0;
+    this.pendingOddYearAdvisorPrompt = false;  // Jan 1 of odd years: drag Mayor to advisor, pause & show menu
+    this.pendingOddYearBMTabletPrompt = false; // Jan 1 of odd years (if running): drag Business Man to tablet, pause & show menu
+    this.pendingElectionResult = null;         // Jan 1 of even years: election outcome payload
+    // Anti-cheese 2-year running average for hidden Income Tax & Corporate Tax election penalties
+    this.termTaxPenaltySum = 0;
+    this.termTaxPenaltyMonths = 0;
+    // Business Man Political / Police / Media Influence State
+    this.bmInfluence = this.createDefaultBMInfluence();
+    // Mayor Community & Commerce Executive State + End-of-Term Resignation
+    this.mayorCommunity = this.createDefaultMayorCommunity();
+    this.mayorResignAtEndOfTerm = false;
+    this.mayorResignRole = 'businessman'; // 'businessman' | 'police' | 'journalist'
     this.aiBuildQueue = [];                   // Active AI Mayor blueprint construction queue
     this.aiBlocksBuilt = 0;                   // Count of 9x9 superblocks (7x7 enclosures) planned by AI Mayor
     this.aiCivicBoxesBuilt = 0;               // Count of 2x6 civic enclosures planned by AI Mayor (1 per 2 superblocks)
@@ -90,6 +111,91 @@ class CityWorld {
     this.generateTerrain();
     this.placeStarterCityHall();
     this.recalculateAll();
+  }
+
+  get commSubsidy() {
+    return this.businessSubsidy || 0;
+  }
+  set commSubsidy(val) {
+    this.businessSubsidy = Math.max(0, Math.min(50, Number(val) || 0));
+  }
+  get indSubsidy() {
+    return this.businessSubsidy || 0;
+  }
+  set indSubsidy(val) {
+    this.businessSubsidy = Math.max(0, Math.min(50, Number(val) || 0));
+  }
+
+  // Hidden Election Vote Penalty (never displayed in UI):
+  // - Income Tax (1-20%): -1.0% of the vote per 1% of Income Tax
+  // - Corporate Tax (0-20%):
+  //     * 0-5%: 0% penalty
+  //     * 6-10%: -1.0% per percentage point above 5%
+  //     * 11-20%: -1.5% per percentage point above 10%
+  calculateHiddenTaxElectionPenalty(incomeTax = this.taxRate, corpTax = this.corpTaxRate) {
+    const inc = Math.max(0, Math.min(20, Number(incomeTax) || 0));
+    const corp = Math.max(0, Math.min(20, Number(corpTax) || 0));
+    const incomePenalty = inc * 1.0;
+    let corpPenalty = 0;
+    if (corp > 5) {
+      const midBand = Math.min(10, corp) - 5; // 1..5 -> 1% each
+      const highBand = Math.max(0, corp - 10); // 11..20 -> 1.5% each
+      corpPenalty = midBand * 1.0 + highBand * 1.5;
+    }
+    return Number((incomePenalty + corpPenalty).toFixed(2));
+  }
+
+  createDefaultBMInfluence() {
+    return {
+      // Support Mayor
+      cityDonationsTotal: 0,
+      supportGoodwill: 0, // 0..100 goodwill built from donations & support actions
+      donateCampaignEnabled: false,
+      donateCampaignMonthly: 10000, // $100 to $1,000,000/mo (election years only)
+      donateCampaignPaidThisMonth: 0,
+      donateCampaignPaidSum: 0, // Anti-cheese running total ($) for current election cycle
+      commissionPuffPieces: false,
+      commissionPuffPiecesPaid: false,
+      puffPiecesMonths: 0,
+      fundPolicePrecinct: false,
+      fundPolicePrecinctPaid: false,
+      // Oppose Mayor
+      encourageDissent: false,
+      encourageDissentPaid: false,
+      encourageDissentMonths: 0,
+      fundOppositionEnabled: false,
+      fundOppositionMonthly: 10000, // $100 to Infinity (election years only)
+      fundOppositionPaidThisMonth: 0,
+      fundOppositionPaidSum: 0, // Anti-cheese running total ($) for current election cycle
+      leakScandal: false,
+      leakScandalPaid: false,
+      leakScandalMonths: 0,
+      policeSlowdown: false,
+      policeSlowdownPaid: false,
+      // Tracking
+      totalInfluenceSpent: 0
+    };
+  }
+
+  createDefaultMayorCommunity() {
+    return {
+      // Support Commerce
+      backroomDeal: false,
+      // Counter / Regulate Commerce
+      auditClearMonths: 0,           // >0 means silent 3% business tax break is stripped
+      enforceStandards: false,
+      enforceStandardsPaid: false,
+      weedOutCorruption: false,
+      weedOutCorruptionPaid: false,
+      permitFreeze: false,
+      permitFreezePaid: false,
+      antiBusinessFakeNews: false,
+      antiBusinessFakeNewsPaid: false,
+      // Tracking
+      totalCommunitySpent: 0,
+      corruptFinesIssued: 0,
+      totalFinesLevied: 0
+    };
   }
 
   createEmptyTile(x, y) {
@@ -1016,7 +1122,8 @@ class CityWorld {
             // Owned Good industrial businesses create 80% pollution; Corrupt ones create 120% pollution
             let pollMult = 1.0;
             if (b.ownedByPlayer) {
-              pollMult = b.businessEthics === 'corrupt' ? 1.2 : 0.8;
+              const stdActive = Boolean(this.mayorCommunity?.enforceStandards && this.mayorCommunity?.enforceStandardsPaid);
+              pollMult = b.businessEthics === 'corrupt' ? (stdActive ? 1.1 : 1.2) : 0.8;
             }
             const effPoll = zDef.pollution * pollMult;
             this.applyRadialEffect(x, y, 5, (nt, falloff) => {
@@ -1028,8 +1135,9 @@ class CityWorld {
           // Owned Business Ethics Morale Effects:
           // Good Commercial/Industrial improves city morale; Corrupt Commercial/Industrial harms worker morale
           if (b.ownedByPlayer && b.level > 0) {
+            const stdActive = Boolean(this.mayorCommunity?.enforceStandards && this.mayorCommunity?.enforceStandardsPaid);
             const ethicsDelta = b.businessEthics === 'corrupt'
-              ? (b.zoneType === 'ind' ? -18 : -14)
+              ? Math.round((b.zoneType === 'ind' ? -18 : -14) * (stdActive ? 0.5 : 1.0))
               : (b.zoneType === 'comm' ? 14 : 12);
             this.applyRadialEffect(x, y, 6, (nt, falloff) => {
               nt.morale += ethicsDelta * falloff;
@@ -1124,16 +1232,28 @@ class CityWorld {
       });
     }
 
+    const inf = this.bmInfluence || {};
+    const infCfg = CONFIG.BUSINESS_INFLUENCE || {};
+    const policeEquipDelta = (inf.fundPolicePrecinct && inf.fundPolicePrecinctPaid)
+      ? (infCfg.fundPolicePrecinct?.crimeDelta ?? -12)
+      : 0;
+    const policeSlowdownDelta = (inf.policeSlowdown && inf.policeSlowdownPaid)
+      ? (infCfg.orchestratePoliceSlowdown?.crimeDelta ?? 18)
+      : 0;
+    const dissentMoraleDelta = (inf.encourageDissent && inf.encourageDissentPaid)
+      ? (infCfg.encourageDissent?.moraleDelta ?? -6)
+      : 0;
+
     const taxPenalty = (this.taxRate - 9) * 2.5;
     for (let y = 0; y < this.size; y++) {
       for (let x = 0; x < this.size; x++) {
         const t = this.grid[y][x];
         t.pollution = Math.max(0, Math.min(100, Math.round(t.pollution)));
-        t.crime = Math.max(0, Math.min(100, Math.round(t.crime)));
+        t.crime = Math.max(0, Math.min(100, Math.round(t.crime + policeEquipDelta + policeSlowdownDelta)));
         t.traffic = Math.max(0, Math.min(100, Math.round(t.traffic)));
         t.health = Math.max(0, Math.min(100, Math.round(t.health - t.pollution * 0.25)));
 
-        let m = t.morale;
+        let m = t.morale + dissentMoraleDelta;
         m += (t.health - 50) * 0.28;
         m -= t.pollution * 0.45;
         m -= t.crime * 0.4;
@@ -1293,9 +1413,9 @@ class CityWorld {
           crimeSum += t.crime;
           healthSum += t.health;
 
-          const subPct = b.zoneType === 'comm'
-            ? (this.commSubsidy || 0)
-            : (b.zoneType === 'ind' ? (this.indSubsidy || 0) : 0);
+          const subPct = (b.zoneType === 'comm' || b.zoneType === 'ind')
+            ? (this.businessSubsidy || 0)
+            : 0;
           const subsidyOutputMult = 1 + subPct / 100;
 
           if (b.level > 0 && t.powered) {
@@ -1356,15 +1476,20 @@ class CityWorld {
       }
     }
 
-    // Subsidy municipal budget cost for the Mayor's treasury
-    const subsidyUpkeep = Math.round((commTileCount * (this.commSubsidy || 0) + indTileCount * (this.indSubsidy || 0)) * 0.18);
+    // Subsidy municipal budget cost for the Mayor's treasury (merged Business Subsidy)
+    const subsidyUpkeep = Math.round((commTileCount + indTileCount) * (this.businessSubsidy || 0) * 0.18);
     upkeep += subsidyUpkeep;
 
     this.population = Math.round(pop);
     this.commercialJobs = Math.round(commJobs);
     this.industrialJobs = Math.round(indJobs);
 
+    const netBeforeCorpTax = monthlyBusinessIncome - monthlyLoanPayments;
+    const corpTaxPct = Math.max(0, Math.min(20, Number(this.corpTaxRate) || 0));
+    const estimatedCorpTax = netBeforeCorpTax > 0 ? Math.round(netBeforeCorpTax * (corpTaxPct / 100)) : 0;
+
     this.stats.taxIncome = Math.round(taxRev);
+    this.stats.corpTaxIncome = estimatedCorpTax;
     this.stats.upkeepCost = Math.round(upkeep);
     this.stats.netTrend = this.stats.taxIncome - this.stats.upkeepCost;
 
@@ -1383,7 +1508,8 @@ class CityWorld {
       indIncome: Math.round(indIncome),
       monthlyIncome: Math.round(monthlyBusinessIncome),
       monthlyLoanPayments: Math.round(monthlyLoanPayments),
-      netMonthlyCashFlow: Math.round(monthlyBusinessIncome - monthlyLoanPayments),
+      monthlyCorpTax: estimatedCorpTax,
+      netMonthlyCashFlow: Math.round(monthlyBusinessIncome - monthlyLoanPayments - estimatedCorpTax),
       totalDebt: Math.round(totalBusinessDebt),
       creditLimit,
       availableCredit,
@@ -1406,8 +1532,8 @@ class CityWorld {
 
     const totalJobs = this.commercialJobs + this.industrialJobs;
     const taxEffect = (9 - this.taxRate) * 5;
-    const commSubBoost = (this.commSubsidy || 0) * 0.65;
-    const indSubBoost = (this.indSubsidy || 0) * 0.65;
+    const commSubBoost = (this.businessSubsidy || 0) * 0.65;
+    const indSubBoost = (this.businessSubsidy || 0) * 0.65;
 
     this.demand.res = Math.max(-100, Math.min(100, Math.round(
       55 + (totalJobs - this.population * 0.85) * 0.08 + (this.stats.avgMorale - 65) * 0.7 + taxEffect
@@ -1459,12 +1585,21 @@ class CityWorld {
     const upgradeLoanPrincipal = Math.max(0, upgradeCost - upgradeDownPayment);
     const estUpgradeLoanPayment = this.calculateMonthlyLoanPayment(upgradeLoanPrincipal);
 
-    const subsidyPct = b.zoneType === 'comm' ? (this.commSubsidy || 0) : (this.indSubsidy || 0);
+    const subsidyPct = this.businessSubsidy || 0;
     const subMult = 1 + (subsidyPct / 100);
+    const mc = this.mayorCommunity || {};
+    const mcCfg = CONFIG.MAYOR_COMMUNITY || {};
+    let mayorPenaltyMult = 1.0;
+    if (mc.antiBusinessFakeNews && mc.antiBusinessFakeNewsPaid) {
+      mayorPenaltyMult *= (1 - (mcCfg.antiBusinessFakeNews?.incomePenaltyPct ?? 0.20));
+    }
+    if (mc.permitFreeze && mc.permitFreezePaid) {
+      mayorPenaltyMult *= (1 - (mcCfg.permitFreeze?.incomePenaltyPct ?? 0.15));
+    }
     const baseGoodIncome = scaleDef.baseIncome;
     const baseCorruptIncome = scaleDef.baseIncome * 2;
-    const goodIncome = Math.round(baseGoodIncome * subMult);
-    const corruptIncome = Math.round(baseCorruptIncome * subMult);
+    const goodIncome = Math.round(baseGoodIncome * subMult * mayorPenaltyMult);
+    const corruptIncome = Math.round(baseCorruptIncome * subMult * mayorPenaltyMult);
     const nextGoodIncome = Math.round(nextScaleDef.baseIncome * subMult);
     const nextCorruptIncome = Math.round(nextScaleDef.baseIncome * 2 * subMult);
 
@@ -1516,6 +1651,9 @@ class CityWorld {
     const info = this.getBusinessPropertyInfo(tile);
     if (!info) return { ok: false, reason: 'Only Commercial or Industrial zones can be purchased as businesses.' };
     if (info.ownedByPlayer) return { ok: false, reason: 'You already own this business.' };
+    if (this.mayorCommunity?.permitFreeze && this.mayorCommunity?.permitFreezePaid) {
+      return { ok: false, reason: 'City Hall has imposed a Permit Freeze! New business acquisitions are temporarily blocked.' };
+    }
 
     const cashRequired = useLoan ? info.downPayment : info.buyCost;
     const newDebt = useLoan ? info.loanPrincipal : 0;
@@ -1569,6 +1707,9 @@ class CityWorld {
     const info = this.getBusinessPropertyInfo(tile);
     if (!info || !info.ownedByPlayer) return { ok: false, reason: 'You must own this business to upgrade it.' };
     if (!info.canUpgrade) return { ok: false, reason: 'Already at maximum Scale 4!' };
+    if (this.mayorCommunity?.permitFreeze && this.mayorCommunity?.permitFreezePaid) {
+      return { ok: false, reason: 'City Hall has imposed a Permit Freeze! Business upgrades are temporarily blocked.' };
+    }
 
     const cashRequired = useLoan ? info.upgradeDownPayment : info.upgradeCost;
     const addedDebt = useLoan ? info.upgradeLoanPrincipal : 0;
@@ -1656,7 +1797,32 @@ class CityWorld {
       }
     }
 
-    this.businessMoney += Math.round(totalGrossIncome - totalLoanPaid);
+    const netBeforeCorpTax = totalGrossIncome - totalLoanPaid;
+    const corpTaxPct = Math.max(0, Math.min(20, Number(this.corpTaxRate) || 0));
+    // When playing as Mayor, if the AI Business Man has built support goodwill, it silently earns up to a 3% Corporate Tax discount
+    // (the HUD still displays the full nominal estimate, while only the discounted amount actually hits City Funds)
+    const mc = this.mayorCommunity || {};
+    let effectiveCorpTaxPct = corpTaxPct;
+    if (mc.backroomDeal) {
+      const dealBreak = CONFIG.MAYOR_COMMUNITY?.backroomDeal?.taxBreakPct ?? 3;
+      effectiveCorpTaxPct = Math.max(0, corpTaxPct - dealBreak);
+    } else if (this.playerRole === 'mayor' && this.bmInfluence && (mc.auditClearMonths || 0) <= 0) {
+      const maxSilentShift = CONFIG.BUSINESS_INFLUENCE?.oppositeAlignmentMaxShift ?? 3;
+      const silentDiscount = Math.round((Math.min(100, this.bmInfluence.supportGoodwill || 0) / 100) * maxSilentShift);
+      effectiveCorpTaxPct = Math.max(0, corpTaxPct - silentDiscount);
+    }
+    const corpTaxPaid = netBeforeCorpTax > 0 ? Math.round(netBeforeCorpTax * (effectiveCorpTaxPct / 100)) : 0;
+    const kickbackPct = mc.backroomDeal ? (CONFIG.MAYOR_COMMUNITY?.backroomDeal?.kickbackPct ?? 0.04) : 0;
+    const kickbackPaid = (mc.backroomDeal && netBeforeCorpTax > 0) ? Math.round(netBeforeCorpTax * kickbackPct) : 0;
+
+    this.businessMoney += Math.round(netBeforeCorpTax - corpTaxPaid - kickbackPaid);
+    if (corpTaxPaid + kickbackPaid > 0) {
+      // Real cash flow: Corporate Tax (and any Backroom Deal kickback) goes directly into City Funds
+      this.money += (corpTaxPaid + kickbackPaid);
+    }
+
+    // Weed Out Corruption: 3% monthly chance per corrupt business to detect & fine the Business Man (fine does NOT go to City Funds)
+    this.processWeedOutCorruptionChecks();
 
     if (this.businessMoney < 0 && mortgagedTiles.length > 0) {
       this.bmNegativeCashMonths = (this.bmNegativeCashMonths || 0) + 1;
@@ -1696,22 +1862,413 @@ class CityWorld {
     return { ok: true, ethics: tile.building.businessEthics };
   }
 
-  // AI Mayor adjusts Commercial & Industrial Subsidies based on his alignment (good vs corrupt) and the player's business ethics
+  // Returns Business Man's overall reputation vs AI Mayor's alignment ('aligned', 'opposite', or 'neutral')
+  getBusinessMayorAlignmentStatus() {
+    const { ownedCount, goodCount, corruptCount } = this.businessStats || {};
+    const mayorIsGood = this.aiMayorAlignment !== 'corrupt';
+    if (!ownedCount) {
+      return { bmProfile: 'neutral', relation: 'neutral', alignmentMatch: 0 };
+    }
+    const netGoodRatio = (goodCount - corruptCount) / ownedCount; // +1 = all good, -1 = all corrupt
+    const bmProfile = netGoodRatio > 0.05 ? 'good' : (netGoodRatio < -0.05 ? 'corrupt' : 'neutral');
+    const alignmentMatch = mayorIsGood ? netGoodRatio : -netGoodRatio; // >0 aligned, <0 opposite
+    const relation = alignmentMatch > 0.05 ? 'aligned' : (alignmentMatch < -0.05 ? 'opposite' : 'neutral');
+    return { bmProfile, relation, alignmentMatch };
+  }
+
+  // AI Mayor adjusts Business Subsidy & Corporate Tax based on:
+  // 1. General Good vs Corrupt alignment (natural friend vs natural foe)
+  // 2. Support Mayor actions: capped at up to 3% policy shift if opposite alignment, compounding toward 0% tax / 50% subsidy if aligned
+  // 3. Oppose Mayor actions: nudges AI Mayor to retaliate with higher Corporate Tax / lower Business Subsidy
   updateAIMayorSubsidies() {
     if (this.playerRole !== 'businessman') return;
-    const { ownedCount, goodCount, corruptCount } = this.businessStats;
-    if (ownedCount === 0) return;
+    const { ownedCount } = this.businessStats || {};
+    const { relation, alignmentMatch } = this.getBusinessMayorAlignmentStatus();
+    const inf = this.bmInfluence || {};
+    const maxOppShift = CONFIG.BUSINESS_INFLUENCE?.oppositeAlignmentMaxShift ?? 3;
 
-    const netGoodRatio = (goodCount - corruptCount) / ownedCount; // +1 = all good, -1 = all corrupt
-    const mayorIsGood = this.aiMayorAlignment !== 'corrupt';
+    // Base policy from alignment alone
+    let targetSubsidy = ownedCount > 0 ? Math.round(20 + alignmentMatch * 20) : 15;
+    let targetCorpTax = ownedCount > 0 ? Math.round(6 - alignmentMatch * 4) : 5;
 
-    // Good Mayor rewards Good businesses (+subsidy) and penalizes Corrupt ones (-subsidy).
-    // Corrupt Mayor rewards Corrupt businesses (+subsidy) and penalizes Good ones (-subsidy).
-    const alignmentMatch = mayorIsGood ? netGoodRatio : -netGoodRatio;
-    const targetSubsidy = Math.max(0, Math.min(50, Math.round(20 + alignmentMatch * 25)));
+    // Support goodwill factor (0..1)
+    const goodwillRatio = Math.max(0, Math.min(1, (inf.supportGoodwill || 0) / 100));
+    if (relation === 'opposite') {
+      // Opposite alignment: support can shift Mayor's decisions by up to 3% in your favor
+      const shift = Math.round(goodwillRatio * maxOppShift);
+      targetSubsidy += shift;
+      targetCorpTax -= shift;
+    } else if (relation === 'aligned') {
+      // Truly aligned: support compounds strongly toward 50% subsidy and 0% corporate tax
+      targetSubsidy += Math.round(goodwillRatio * 15);
+      targetCorpTax -= Math.round(goodwillRatio * 3);
+    } else {
+      targetSubsidy += Math.round(goodwillRatio * 6);
+      targetCorpTax -= Math.round(goodwillRatio * 2);
+    }
 
-    this.commSubsidy = targetSubsidy;
-    this.indSubsidy = targetSubsidy;
+    // Active opposition hostility
+    let opposeCount = 0;
+    if (inf.encourageDissent && inf.encourageDissentPaid) opposeCount++;
+    if (inf.leakScandal && inf.leakScandalPaid) opposeCount++;
+    if (inf.policeSlowdown && inf.policeSlowdownPaid) opposeCount++;
+    if (inf.fundOppositionEnabled && (inf.fundOppositionPaidThisMonth || 0) > 0) opposeCount++;
+
+    if (opposeCount > 0) {
+      targetSubsidy -= opposeCount * 5;
+      targetCorpTax += opposeCount * 2;
+    }
+
+    const maxAiCorpTax = this.aiMayorAlignment === 'corrupt' ? 20 : 13;
+    this.businessSubsidy = Math.max(0, Math.min(50, Math.round(targetSubsidy)));
+    this.corpTaxRate = Math.max(0, Math.min(maxAiCorpTax, Math.round(targetCorpTax)));
+  }
+
+  // ==================== ROLE-SWITCH CONTINUITY (PREVIOUS PLAYER BUSINESS EMPIRE) ====================
+  savePlayerBusinessSnapshot() {
+    const props = [];
+    for (let y = 0; y < this.size; y++) {
+      for (let x = 0; x < this.size; x++) {
+        const b = this.grid[y][x]?.building;
+        if (b && b.ownedByPlayer && (b.zoneType === 'comm' || b.zoneType === 'ind')) {
+          props.push({
+            x,
+            y,
+            ethics: b.businessEthics === 'corrupt' ? 'corrupt' : 'good',
+            loanBalance: Math.max(0, Math.round(b.loanBalance || 0)),
+            loanMonthlyPayment: Math.max(0, Math.round(b.loanMonthlyPayment || 0)),
+            level: Math.max(1, b.level || 1)
+          });
+        }
+      }
+    }
+    this.hasPlayedBusinessmanBefore = true;
+    this.previousPlayerBusinessState = {
+      businessmanName: this.businessmanName || 'Vance',
+      businessMoney: Math.round(this.businessMoney || 0),
+      properties: props
+    };
+  }
+
+  clearAllOwnedBusinesses() {
+    for (let y = 0; y < this.size; y++) {
+      for (let x = 0; x < this.size; x++) {
+        const b = this.grid[y][x]?.building;
+        if (b && b.ownedByPlayer) {
+          b.ownedByPlayer = false;
+          b.businessEthics = 'good';
+          b.loanBalance = 0;
+          b.loanMonthlyPayment = 0;
+        }
+      }
+    }
+  }
+
+  resetBusinessEmpireForFreshStart(newName = null) {
+    this.clearAllOwnedBusinesses();
+    if (newName) this.businessmanName = newName;
+    this.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 30000;
+    this.bmNegativeCashMonths = 0;
+    this.playerRunningForMayor = false;
+    this.bmActiveCampaignOptions = {};
+    this.bmPaidThisMonth = {};
+    this.bmCampaignMonthsActive = {};
+    this.bmTotalCampaignSpent = 0;
+    this.bmInfluence = this.createDefaultBMInfluence();
+    this.recalculateAll();
+  }
+
+  restorePlayerBusinessSnapshot() {
+    if (!this.previousPlayerBusinessState) {
+      this.resetBusinessEmpireForFreshStart();
+      return;
+    }
+    this.clearAllOwnedBusinesses();
+    const snap = this.previousPlayerBusinessState;
+    this.businessmanName = snap.businessmanName || this.businessmanName || 'Vance';
+    this.businessMoney = Math.max(0, Math.round(snap.businessMoney ?? (CONFIG.BUSINESS_STARTING_CASH || 30000)));
+    this.bmNegativeCashMonths = 0;
+    this.playerRunningForMayor = false;
+    this.bmActiveCampaignOptions = {};
+    this.bmPaidThisMonth = {};
+    this.bmCampaignMonthsActive = {};
+    this.bmTotalCampaignSpent = 0;
+    this.bmInfluence = this.createDefaultBMInfluence();
+
+    for (const p of (snap.properties || [])) {
+      const t = this.getTile(p.x, p.y);
+      const b = t?.building;
+      if (b && b.category === 'zones' && (b.zoneType === 'comm' || b.zoneType === 'ind')) {
+        b.ownedByPlayer = true;
+        b.businessEthics = p.ethics === 'corrupt' ? 'corrupt' : 'good';
+        b.loanBalance = Math.max(0, Math.round(p.loanBalance || 0));
+        b.loanMonthlyPayment = Math.max(0, Math.round(p.loanMonthlyPayment || 0));
+        if ((b.level || 0) < (p.level || 1)) {
+          b.level = p.level;
+          const zDef = CONFIG.ZONE_LEVELS[b.zoneType]?.[b.level];
+          if (zDef) {
+            b.maxPop = zDef.maxPop;
+            b.pop = Math.max(b.pop || 0, Math.round(zDef.maxPop * 0.85));
+          }
+        }
+      }
+    }
+    this.recalculateAll();
+  }
+
+  // ==================== AUTONOMOUS AI BUSINESS MAN (WHEN PLAYER IS MAYOR) ====================
+  // Uses the exact same real estate, mortgage, influence, and challenger campaign systems as a human Business Man,
+  // allocating up to 70% of monthly net income toward political influence (Support, Oppose, or Hedging).
+  evaluateAIBusinessmanStance() {
+    if (this.mayorCommunity?.backroomDeal && (this.corpTaxRate ?? 5) <= 10) {
+      return 'ally';
+    }
+    const bmIsGood = this.aiBusinessmanAlignment !== 'corrupt';
+    const mayorStand = this.mayorStanding; // 'moral' | 'corrupt' | null
+    let aligned = 'neutral';
+    if (mayorStand === 'moral') aligned = bmIsGood ? 'aligned' : 'opposite';
+    else if (mayorStand === 'corrupt') aligned = bmIsGood ? 'opposite' : 'aligned';
+
+    const corpTax = this.corpTaxRate ?? 5;
+    const sub = this.businessSubsidy || 0;
+
+    if (aligned === 'aligned') {
+      if (corpTax >= 12) return 'rival';
+      if (corpTax >= 8 && sub < 10) return 'hedger';
+      return 'ally';
+    }
+    if (aligned === 'opposite') {
+      // Opposite alignment: hedge if corp tax is moderate-to-high (buy the silent 3% break while opposing),
+      // or go full hostile rival if taxes are punishing or election year push is on
+      if (corpTax >= 6 && corpTax <= 13) return 'hedger';
+      return 'rival';
+    }
+    // Neutral mayor (before first campaign choice): judge strictly by Corporate Tax & Business Subsidy
+    if (corpTax <= 6 && sub >= 10) return 'ally';
+    if (corpTax >= 10) return 'rival';
+    if (corpTax >= 7) return 'hedger';
+    return 'ally';
+  }
+
+  stepAIBusinessman() {
+    if (this.playerRole !== 'mayor') return;
+    if (!this.bmInfluence) this.bmInfluence = this.createDefaultBMInfluence();
+    const bmIsGood = this.aiBusinessmanAlignment !== 'corrupt';
+    const preferredEthics = bmIsGood ? 'good' : 'corrupt';
+
+    // 1. Debt safety: if cash is negative with mortgages, temporarily flip a Good property to Corrupt to avoid foreclosure
+    if (this.businessMoney < 0 && this.businessStats.ownedCount > 0) {
+      for (const prop of (this.businessStats.ownedList || [])) {
+        if (prop.ethics === 'good') {
+          this.setBusinessEthicsAt(prop.x, prop.y, 'corrupt');
+          break;
+        }
+      }
+    }
+
+    // 2. Real Estate Acquisitions & Upgrades (every 4 ticks so growth feels steady and organic)
+    if (this.tickCount % 4 === 0) {
+      const availCredit = this.businessStats?.availableCredit ?? 0;
+
+      // 2a. Pay off a mortgage if flush with excess cash
+      if (this.businessMoney > 280000) {
+        const mortgaged = (this.businessStats.ownedList || []).find(p => p.loanBalance > 0 && this.businessMoney - p.loanBalance >= 120000);
+        if (mortgaged) {
+          this.payOffBusinessLoanAt(mortgaged.x, mortgaged.y);
+          this.aiBusinessmanActivity = 'Paying Off Mortgages';
+        }
+      }
+
+      // 2b. Upgrade an existing owned business if affordable
+      let didExpand = false;
+      if (this.businessStats.ownedCount >= 2 && this.businessMoney >= 90000) {
+        const upgradable = (this.businessStats.ownedList || []).find(p => p.level < 4);
+        if (upgradable) {
+          const tile = this.getTile(upgradable.x, upgradable.y);
+          const info = this.getBusinessPropertyInfo(tile);
+          if (info && info.canUpgrade) {
+            if (this.businessMoney >= info.upgradeCost + 40000) {
+              if (this.upgradeBusinessAt(upgradable.x, upgradable.y, false).ok) {
+                didExpand = true;
+                this.aiBusinessmanActivity = 'Upgrading Properties';
+              }
+            } else if (this.businessMoney >= info.upgradeDownPayment + 25000 && info.upgradeLoanPrincipal <= availCredit) {
+              if (this.upgradeBusinessAt(upgradable.x, upgradable.y, true).ok) {
+                didExpand = true;
+                this.aiBusinessmanActivity = 'Financing Property Upgrades';
+              }
+            }
+          }
+        }
+      }
+
+      // 2c. Buy a new Commercial or Industrial property
+      if (!didExpand && this.businessMoney >= 26000) {
+        let bestCandidate = null;
+        let bestScore = -Infinity;
+        for (let y = 0; y < this.size; y++) {
+          for (let x = 0; x < this.size; x++) {
+            const t = this.grid[y][x];
+            const b = t?.building;
+            if (!b || b.ownedByPlayer || b.category !== 'zones' || (b.zoneType !== 'comm' && b.zoneType !== 'ind')) continue;
+            if ((b.level || 0) < 1) continue;
+            const info = this.getBusinessPropertyInfo(t);
+            if (!info) continue;
+
+            const canCash = this.businessMoney >= info.buyCost + 25000;
+            const canLoan = this.businessMoney >= info.downPayment + 4000 && info.loanPrincipal <= availCredit;
+            if (!canCash && !canLoan) continue;
+
+            const estGross = preferredEthics === 'corrupt' ? info.corruptIncome : info.goodIncome;
+            const netWithLoan = estGross - info.estMonthlyLoanPayment;
+            if (!canCash && netWithLoan < 150) continue; // Only finance cash-flow positive properties
+
+            const score = estGross + (b.level * 400) + (canCash ? 300 : 0);
+            if (score > bestScore) {
+              bestScore = score;
+              bestCandidate = { x, y, useLoan: !canCash };
+            }
+          }
+        }
+        if (bestCandidate) {
+          const res = this.buyBusinessAt(bestCandidate.x, bestCandidate.y, preferredEthics, bestCandidate.useLoan);
+          if (res.ok) {
+            this.aiBusinessmanActivity = 'Acquiring Real Estate';
+          }
+        }
+      }
+    }
+
+    // 3. Political Influence & Election Decisions (run once per month on tick cadence, capped at 70% of monthly net income)
+    if (this.tickCount % 6 === 0) {
+      this.stepAIBusinessmanInfluence();
+    }
+  }
+
+  stepAIBusinessmanInfluence() {
+    if (this.playerRole !== 'mayor') return;
+    if (!this.bmInfluence) this.bmInfluence = this.createDefaultBMInfluence();
+
+    const bs = this.businessStats || {};
+    const stance = this.evaluateAIBusinessmanStance();
+    this.aiBusinessmanStance = stance;
+
+    const netMonthlyIncome = Math.max(0, (bs.monthlyIncome || 0) - (bs.monthlyLoanPayments || 0) - (bs.monthlyCorpTax || 0));
+    const maxInfluenceBudget = Math.floor(netMonthlyIncome * 0.70); // Strictly up to 70% of net income
+    const isElectionYear = (this.year % 2 === 1);
+    const bmIsGood = this.aiBusinessmanAlignment !== 'corrupt';
+
+    let remainingBudget = maxInfluenceBudget;
+    const inf = this.bmInfluence;
+
+    const wantToggle = (key, shouldEnable) => {
+      const cost = this.getBusinessInfluenceToggleCost(key);
+      if (shouldEnable && remainingBudget >= cost && this.businessMoney >= cost + 10000) {
+        if (!inf[key]) {
+          this.setBusinessInfluenceToggle(key, true);
+        }
+        if (inf[key]) remainingBudget -= cost;
+      } else if (inf[key]) {
+        this.setBusinessInfluenceToggle(key, false);
+      }
+    };
+
+    if (stance === 'ally') {
+      this.aiBusinessmanActivity = 'Supporting City Hall';
+      // Turn off opposition & challenger candidacy
+      wantToggle('encourageDissent', false);
+      wantToggle('leakScandal', false);
+      wantToggle('policeSlowdown', false);
+      if (inf.fundOppositionEnabled) this.setBusinessCampaignFunding('oppose', false, 10000);
+      if (this.playerRunningForMayor) this.setPlayerRunningForMayor(false);
+
+      // Support Mayor within 70% budget
+      wantToggle('commissionPuffPieces', true);
+      wantToggle('fundPolicePrecinct', bmIsGood);
+
+      // Periodic one-time City Fund donation if goodwill < 90 and cash is healthy
+      if ((inf.supportGoodwill || 0) < 90 && this.businessMoney >= 95000 && remainingBudget >= 10000 && this.tickCount % 18 === 0) {
+        const donAmt = this.businessMoney >= 250000 ? 100000 : 25000;
+        this.donateFundsToCity(donAmt);
+      }
+
+      // Election year: allocate remaining budget to Donate to Campaign ($100..$1,000,000/mo)
+      if (isElectionYear && remainingBudget >= 500 && this.businessMoney >= remainingBudget + 15000) {
+        const campAmt = Math.min(1000000, Math.floor(remainingBudget / 100) * 100);
+        this.setBusinessCampaignFunding('support', true, campAmt);
+        this.aiBusinessmanActivity = 'Funding Mayor Campaign';
+      } else if (inf.donateCampaignEnabled) {
+        this.setBusinessCampaignFunding('support', false, 10000);
+      }
+    } else if (stance === 'hedger') {
+      this.aiBusinessmanActivity = 'Lobbying & Hedging Bets';
+      // Pragmatic Hedger: spend up to ~30% of budget on Support to secure the silent 3% Corp Tax concession,
+      // and the remaining budget on Oppose to push the Mayor out!
+      const needGoodwill = (inf.supportGoodwill || 0) < 85;
+      wantToggle('commissionPuffPieces', needGoodwill);
+      wantToggle('fundPolicePrecinct', false);
+      if (needGoodwill && this.businessMoney >= 90000 && this.tickCount % 18 === 0) {
+        this.donateFundsToCity(25000);
+      }
+      if (inf.donateCampaignEnabled) this.setBusinessCampaignFunding('support', false, 10000);
+
+      wantToggle('encourageDissent', true);
+      wantToggle('leakScandal', !bmIsGood || isElectionYear);
+      wantToggle('policeSlowdown', !bmIsGood && isElectionYear);
+
+      if (isElectionYear && remainingBudget >= 500 && this.businessMoney >= remainingBudget + 15000) {
+        const oppAmt = Math.floor(remainingBudget / 100) * 100;
+        this.setBusinessCampaignFunding('oppose', true, oppAmt);
+      } else if (inf.fundOppositionEnabled) {
+        this.setBusinessCampaignFunding('oppose', false, 10000);
+      }
+      if (this.playerRunningForMayor) this.setPlayerRunningForMayor(false);
+    } else {
+      // Hostile Rival
+      this.aiBusinessmanActivity = isElectionYear ? 'Funding Opposition' : 'Opposing City Hall';
+      wantToggle('commissionPuffPieces', false);
+      wantToggle('fundPolicePrecinct', false);
+      if (inf.donateCampaignEnabled) this.setBusinessCampaignFunding('support', false, 10000);
+
+      wantToggle('encourageDissent', true);
+      wantToggle('leakScandal', true);
+      wantToggle('policeSlowdown', !bmIsGood);
+
+      // Decide whether to Run for Mayor against the player in an election year
+      if (isElectionYear && (this.businessMoney >= 45000 || maxInfluenceBudget >= 10000)) {
+        if (!this.playerRunningForMayor) {
+          this.setPlayerRunningForMayor(true);
+        }
+        this.aiBusinessmanActivity = 'Running for Mayor!';
+        const targetCat = bmIsGood ? 'moral' : 'corrupt';
+        for (const opt of this.getBusinessCampaignOptions()) {
+          if (opt.category !== targetCat) {
+            if (this.bmActiveCampaignOptions?.[opt.id]) {
+              this.toggleBusinessCampaignOption(opt.id, false);
+            }
+            continue;
+          }
+          if (remainingBudget >= opt.cost && this.businessMoney >= opt.cost + 12000) {
+            if (!this.bmActiveCampaignOptions?.[opt.id]) {
+              this.toggleBusinessCampaignOption(opt.id, true);
+            }
+            if (this.bmActiveCampaignOptions?.[opt.id]) remainingBudget -= opt.cost;
+          } else if (this.bmActiveCampaignOptions?.[opt.id]) {
+            this.toggleBusinessCampaignOption(opt.id, false);
+          }
+        }
+      } else if (this.playerRunningForMayor) {
+        this.setPlayerRunningForMayor(false);
+      }
+
+      // Put any leftover budget in election years into Fund Opposition
+      if (isElectionYear && remainingBudget >= 500 && this.businessMoney >= remainingBudget + 15000) {
+        const oppAmt = Math.floor(remainingBudget / 100) * 100;
+        this.setBusinessCampaignFunding('oppose', true, oppAmt);
+      } else if (inf.fundOppositionEnabled) {
+        this.setBusinessCampaignFunding('oppose', false, 10000);
+      }
+    }
   }
 
   // Autonomous Computer Mayor (Good vs. Corrupt Urban Planner):
@@ -1730,20 +2287,32 @@ class CityWorld {
 
     const mayorIsGood = this.aiMayorAlignment !== 'corrupt';
 
-    // 1. Adjust Commercial/Industrial subsidies & tax rate according to Good vs. Corrupt alignment
+    // 1. Adjust Business Subsidy, Corporate Tax, and Income Tax (with Crisis Response to Business Man sabotage)
     this.updateAIMayorSubsidies();
+    const bmInf = this.bmInfluence || {};
+    const underSabotage = Boolean(
+      (bmInf.encourageDissent && bmInf.encourageDissentPaid) ||
+      (bmInf.policeSlowdown && bmInf.policeSlowdownPaid) ||
+      (bmInf.leakScandal && bmInf.leakScandalPaid)
+    );
     if (this.tickCount % 10 === 0) {
       if (mayorIsGood) {
-        const targetTax = (this.money > 8000 && this.stats.netTrend > 250) ? 8 : 9;
+        let targetTax = (this.money > 8000 && this.stats.netTrend > 250) ? 8 : 9;
+        if (underSabotage || this.stats.avgMorale < 65) targetTax = Math.max(6, targetTax - 2);
         if (this.taxRate > targetTax) this.taxRate--;
         else if (this.taxRate < targetTax && this.money < 3000) this.taxRate++;
       } else {
-        // Corrupt Mayor taxes higher (10-11%) to pad the treasury unless morale is critically low in an election year
-        const electionDanger = (this.year % 2 === 1) && (this.stats.avgMorale < 54);
-        const targetTax = electionDanger ? 9 : (this.money < 6000 ? 11 : 10);
+        // Corrupt Mayor taxes higher (10-11%) to pad the treasury unless morale is critically low or sabotaged
+        const electionDanger = (this.year % 2 === 1) && (this.stats.avgMorale < 58 || underSabotage);
+        const targetTax = electionDanger ? 8 : (this.money < 6000 ? 11 : 10);
         if (this.taxRate < targetTax) this.taxRate++;
         else if (this.taxRate > targetTax) this.taxRate--;
       }
+    }
+
+    // 1b. AI Mayor Commerce Counter-Actions against the Player Business Man
+    if (this.tickCount % 12 === 0) {
+      this.stepAIMayorCommunityCounterActions(mayorIsGood, underSabotage);
     }
 
     // 2. Self-Healing Utility Pass: ensure active Water Pumping Station + connect any unpowered/unwatered buildings
@@ -2705,6 +3274,10 @@ class CityWorld {
 
     this.day += daysInStep;
     if (this.day > 30) {
+      // 0. Anti-cheese: record this month's hidden Income Tax + Corporate Tax vote penalty into the 2-year term average
+      this.termTaxPenaltySum = (this.termTaxPenaltySum || 0) + this.calculateHiddenTaxElectionPenalty();
+      this.termTaxPenaltyMonths = (this.termTaxPenaltyMonths || 0) + 1;
+
       // 1. Record the month that just finished for any campaign options that were active & paid during an odd (election) year
       if (this.year % 2 === 1) {
         for (const opt of this.getCampaignOptions()) {
@@ -2712,7 +3285,16 @@ class CityWorld {
             this.campaignMonthsActive[opt.id] = Math.min(12, (this.campaignMonthsActive[opt.id] || 0) + 1);
           }
         }
+        if (this.playerRunningForMayor) {
+          for (const opt of this.getBusinessCampaignOptions()) {
+            if (this.bmActiveCampaignOptions?.[opt.id] && this.bmPaidThisMonth?.[opt.id]) {
+              this.bmCampaignMonthsActive[opt.id] = Math.min(12, (this.bmCampaignMonthsActive[opt.id] || 0) + 1);
+            }
+          }
+        }
       }
+      // Record completed month for Business Man's Influence options (anti-cheese accumulation)
+      this.recordCompletedBusinessInfluenceMonth();
 
       this.day = 1;
       this.month++;
@@ -2733,30 +3315,55 @@ class CityWorld {
           this.activeCampaignOptions = {};
           this.campaignMonthsActive = {};
           this.paidThisMonth = {};
+          this.bmActiveCampaignOptions = {};
+          this.bmCampaignMonthsActive = {};
+          this.bmPaidThisMonth = {};
         } else {
           // Odd Year Jan 1 -> Start of 12-Month Election Year!
           this.campaignMonthsActive = {};
           this.paidThisMonth = {};
+          this.bmCampaignMonthsActive = {};
+          this.bmPaidThisMonth = {};
           if (this.playerRole === 'mayor') {
             this.billActiveCampaignOptionsForNewMonth();
+            if (this.playerRunningForMayor) {
+              this.billActiveBusinessCampaignOptionsForNewMonth();
+            }
             this.speed = 0;
             this.pendingOddYearAdvisorPrompt = true;
           } else {
             this.selectAICampaignOptions();
+            if (this.playerRunningForMayor) {
+              this.billActiveBusinessCampaignOptionsForNewMonth();
+              this.speed = 0;
+              this.pendingOddYearBMTabletPrompt = true;
+            }
           }
         }
       } else if (this.year % 2 === 1) {
         // Months 2..12 of Odd (Election) Years -> Bill active campaign options for the new month
         this.paidThisMonth = {};
+        this.bmPaidThisMonth = {};
         if (this.playerRole !== 'mayor') {
           this.selectAICampaignOptions();
+          if (this.playerRunningForMayor) {
+            this.billActiveBusinessCampaignOptionsForNewMonth();
+          }
         } else {
           this.billActiveCampaignOptionsForNewMonth();
+          if (this.playerRunningForMayor) {
+            this.billActiveBusinessCampaignOptionsForNewMonth();
+          }
         }
       } else {
         // Months 2..12 of Even (Non-Election) Years -> No campaign spending
         this.paidThisMonth = {};
+        this.bmPaidThisMonth = {};
       }
+
+      // Bill active monthly Business Influence & Mayor Community options
+      this.billBusinessInfluenceForNewMonth();
+      this.billMayorCommunityForNewMonth();
 
       this.stats.historyPop.push(this.population);
       this.stats.historyFunds.push(this.money);
@@ -2813,9 +3420,9 @@ class CityWorld {
 
         if (degradedThisTick || !t.powered || !t.watered || !t.roadAccess) continue;
 
-        const subPct = b.zoneType === 'comm'
-          ? (this.commSubsidy || 0)
-          : (b.zoneType === 'ind' ? (this.indSubsidy || 0) : 0);
+        const subPct = (b.zoneType === 'comm' || b.zoneType === 'ind')
+          ? (this.businessSubsidy || 0)
+          : 0;
         const subSpeedMult = 1 + subPct / 40;
 
         if (b.level === 0) {
@@ -2857,6 +3464,8 @@ class CityWorld {
 
     if (this.playerRole === 'businessman') {
       this.stepAIMayor();
+    } else if (this.playerRole === 'mayor') {
+      this.stepAIBusinessman();
     }
 
     this.recalculateAll();
@@ -3036,8 +3645,695 @@ class CityWorld {
     this.campaignMonthsActive = {};
     this.totalCampaignSpent = 0;
     this.playerRunningForMayor = false;
+    this.bmActiveCampaignOptions = {};
+    this.bmPaidThisMonth = {};
+    this.bmCampaignMonthsActive = {};
+    this.bmTotalCampaignSpent = 0;
     this.pendingOddYearAdvisorPrompt = false;
+    this.pendingOddYearBMTabletPrompt = false;
     this.pendingElectionResult = null;
+    this.termTaxPenaltySum = 0;
+    this.termTaxPenaltyMonths = 0;
+    this.bmInfluence = this.createDefaultBMInfluence();
+    this.mayorCommunity = this.createDefaultMayorCommunity();
+    this.mayorResignAtEndOfTerm = false;
+  }
+
+  // Business Man Challenger Campaign Options:
+  // Same as Mayor minus City Hall Tours, with Release Fake News renamed to "Bribe Journalist".
+  // Costs are 4x Mayor cost and election impact is 5x Mayor impact (tunable in CONFIG.BUSINESS_CAMPAIGN).
+  getBusinessCampaignOptions() {
+    const costMult = CONFIG.BUSINESS_CAMPAIGN?.costMultiplier ?? 4;
+    const impactMult = CONFIG.BUSINESS_CAMPAIGN?.impactMultiplier ?? 5;
+    return this.getCampaignOptions()
+      .filter(opt => opt.id !== 'city_hall_tours')
+      .map(opt => {
+        if (opt.id === 'release_fake_news') {
+          return {
+            id: 'bribe_journalist',
+            name: 'Bribe Journalist',
+            category: 'corrupt',
+            cost: Math.round(opt.cost * costMult),
+            monthlyMod: Number((opt.monthlyMod * impactMult).toFixed(4))
+          };
+        }
+        return {
+          id: opt.id,
+          name: opt.name,
+          category: opt.category,
+          cost: Math.round(opt.cost * costMult),
+          monthlyMod: Number((opt.monthlyMod * impactMult).toFixed(4))
+        };
+      });
+  }
+
+  getActiveBusinessCampaignCategory() {
+    for (const opt of this.getBusinessCampaignOptions()) {
+      if (this.bmActiveCampaignOptions?.[opt.id]) {
+        return opt.category; // 'moral' or 'corrupt'
+      }
+    }
+    return null;
+  }
+
+  clearBusinessCampaignOptions(refundCurrentMonth = true) {
+    if (!this.bmActiveCampaignOptions) this.bmActiveCampaignOptions = {};
+    if (!this.bmPaidThisMonth) this.bmPaidThisMonth = {};
+    if (refundCurrentMonth) {
+      for (const opt of this.getBusinessCampaignOptions()) {
+        if (this.bmPaidThisMonth[opt.id]) {
+          this.businessMoney += opt.cost;
+          this.bmTotalCampaignSpent = Math.max(0, (this.bmTotalCampaignSpent || 0) - opt.cost);
+        }
+      }
+    }
+    this.bmActiveCampaignOptions = {};
+    this.bmPaidThisMonth = {};
+    this.bmCampaignMonthsActive = {};
+  }
+
+  setPlayerRunningForMayor(isRunning) {
+    const nextVal = Boolean(isRunning);
+    if (!nextVal && this.playerRunningForMayor) {
+      this.clearBusinessCampaignOptions(true);
+    }
+    this.playerRunningForMayor = nextVal;
+  }
+
+  toggleBusinessCampaignOption(optionId, checked) {
+    if (!this.playerRunningForMayor) {
+      return { ok: false, reason: 'You must declare your candidacy for Mayor first.' };
+    }
+    if (this.year % 2 === 0) {
+      return { ok: false, reason: 'Not an election year.' };
+    }
+    const options = this.getBusinessCampaignOptions();
+    const opt = options.find(o => o.id === optionId);
+    if (!opt) return { ok: false, reason: 'Unknown campaign option.' };
+
+    if (!this.bmActiveCampaignOptions) this.bmActiveCampaignOptions = {};
+    if (!this.bmPaidThisMonth) this.bmPaidThisMonth = {};
+    if (!this.bmCampaignMonthsActive) this.bmCampaignMonthsActive = {};
+
+    const activeCat = this.getActiveBusinessCampaignCategory();
+
+    if (checked) {
+      if (activeCat && activeCat !== opt.category) {
+        return {
+          ok: false,
+          reason: `Cannot select ${opt.category === 'moral' ? 'Moral' : 'Corrupt'} options while ${activeCat === 'moral' ? 'Moral' : 'Corrupt'} options are selected!`
+        };
+      }
+      if (!this.bmPaidThisMonth[optionId]) {
+        if (this.businessMoney < opt.cost) {
+          return {
+            ok: false,
+            reason: `Insufficient Personal Funds! ($${opt.cost.toLocaleString()} required for this month; Cash On Hand is $${this.businessMoney.toLocaleString()})`
+          };
+        }
+        this.businessMoney -= opt.cost;
+        this.bmPaidThisMonth[optionId] = true;
+        this.bmTotalCampaignSpent = (this.bmTotalCampaignSpent || 0) + opt.cost;
+      }
+      this.bmActiveCampaignOptions[optionId] = true;
+      return { ok: true, checked: true };
+    } else {
+      this.bmActiveCampaignOptions[optionId] = false;
+      if (this.bmPaidThisMonth[optionId]) {
+        this.businessMoney += opt.cost;
+        this.bmPaidThisMonth[optionId] = false;
+        this.bmTotalCampaignSpent = Math.max(0, (this.bmTotalCampaignSpent || 0) - opt.cost);
+      }
+      return { ok: true, checked: false };
+    }
+  }
+
+  billActiveBusinessCampaignOptionsForNewMonth() {
+    if (!this.playerRunningForMayor) return;
+    if (!this.bmActiveCampaignOptions) this.bmActiveCampaignOptions = {};
+    if (!this.bmPaidThisMonth) this.bmPaidThisMonth = {};
+
+    for (const opt of this.getBusinessCampaignOptions()) {
+      if (this.bmActiveCampaignOptions[opt.id]) {
+        if (this.businessMoney >= opt.cost) {
+          this.businessMoney -= opt.cost;
+          this.bmPaidThisMonth[opt.id] = true;
+          this.bmTotalCampaignSpent = (this.bmTotalCampaignSpent || 0) + opt.cost;
+        } else {
+          this.bmActiveCampaignOptions[opt.id] = false;
+          this.bmPaidThisMonth[opt.id] = false;
+          if (this.playerRole === 'businessman') {
+            this.addAlert(
+              `Challenger campaign option "${opt.name}" ($${opt.cost.toLocaleString()}/mo) was turned off due to insufficient personal cash.`,
+              'warn'
+            );
+          }
+        }
+      }
+    }
+  }
+
+  // ==================== BUSINESS MAN POLITICAL INFLUENCE SYSTEM ====================
+  donateFundsToCity(amount) {
+    const amt = Math.max(0, Math.round(Number(amount) || 0));
+    if (amt <= 0) return { ok: false, reason: 'Invalid donation amount.' };
+    if (this.businessMoney < amt) {
+      return { ok: false, reason: `Insufficient personal cash ($${amt.toLocaleString()} required).` };
+    }
+    if (!this.bmInfluence) this.bmInfluence = this.createDefaultBMInfluence();
+
+    this.businessMoney -= amt;
+    this.money += amt;
+    this.bmInfluence.cityDonationsTotal = (this.bmInfluence.cityDonationsTotal || 0) + amt;
+    this.bmInfluence.totalInfluenceSpent = (this.bmInfluence.totalInfluenceSpent || 0) + amt;
+    // Every $25K donated adds +10 goodwill (capped at 100)
+    const goodwillGain = Math.min(40, Math.max(4, Math.round((amt / 25000) * 10)));
+    this.bmInfluence.supportGoodwill = Math.min(100, (this.bmInfluence.supportGoodwill || 0) + goodwillGain);
+
+    this.updateAIMayorSubsidies();
+    this.recalculateTotals();
+    this.addAlert(
+      `Executive ${this.businessmanName || 'Vance'} donated $${amt.toLocaleString()} directly to ${this.cityName}'s City Funds!`,
+      'info'
+    );
+    return { ok: true, donated: amt };
+  }
+
+  getBusinessInfluenceToggleCost(key) {
+    const cfg = CONFIG.BUSINESS_INFLUENCE || {};
+    const map = {
+      commissionPuffPieces: cfg.commissionPuffPieces?.cost ?? 12000,
+      fundPolicePrecinct: cfg.fundPolicePrecinct?.cost ?? 15000,
+      encourageDissent: cfg.encourageDissent?.cost ?? 15000,
+      leakScandal: cfg.leakCityHallScandal?.cost ?? 20000,
+      policeSlowdown: cfg.orchestratePoliceSlowdown?.cost ?? 18000
+    };
+    return map[key] || 15000;
+  }
+
+  setBusinessInfluenceToggle(key, checked) {
+    if (!this.bmInfluence) this.bmInfluence = this.createDefaultBMInfluence();
+    const paidKeyMap = {
+      commissionPuffPieces: 'commissionPuffPiecesPaid',
+      fundPolicePrecinct: 'fundPolicePrecinctPaid',
+      encourageDissent: 'encourageDissentPaid',
+      leakScandal: 'leakScandalPaid',
+      policeSlowdown: 'policeSlowdownPaid'
+    };
+    const paidKey = paidKeyMap[key];
+    if (!paidKey) return { ok: false, reason: 'Unknown influence option.' };
+
+    const cost = this.getBusinessInfluenceToggleCost(key);
+    const isSupport = (key === 'commissionPuffPieces' || key === 'fundPolicePrecinct');
+
+    if (checked) {
+      if (!this.bmInfluence[paidKey]) {
+        if (this.businessMoney < cost) {
+          return {
+            ok: false,
+            reason: `Insufficient Personal Funds! ($${cost.toLocaleString()}/mo required; Cash On Hand is $${this.businessMoney.toLocaleString()})`
+          };
+        }
+        this.businessMoney -= cost;
+        this.bmInfluence[paidKey] = true;
+        this.bmInfluence.totalInfluenceSpent = (this.bmInfluence.totalInfluenceSpent || 0) + cost;
+        if (isSupport) {
+          this.bmInfluence.supportGoodwill = Math.min(100, (this.bmInfluence.supportGoodwill || 0) + 12);
+        }
+      }
+      this.bmInfluence[key] = true;
+    } else {
+      this.bmInfluence[key] = false;
+      if (this.bmInfluence[paidKey]) {
+        // Refund current month if turned off in the same month
+        this.businessMoney += cost;
+        this.bmInfluence[paidKey] = false;
+        this.bmInfluence.totalInfluenceSpent = Math.max(0, (this.bmInfluence.totalInfluenceSpent || 0) - cost);
+      }
+    }
+
+    this.recalculateOverlays();
+    this.updateAIMayorSubsidies();
+    this.recalculateTotals();
+    return { ok: true, checked };
+  }
+
+  // Election-Year Monthly Funding Sliders:
+  // - side === 'support': Donate to Campaign ($100 to $1,000,000/mo, $12M = +5% vote)
+  // - side === 'oppose': Fund Opposition ($100 to Infinity/mo, $12M = -5% vote)
+  setBusinessCampaignFunding(side, enabled, monthlyAmount) {
+    if (!this.bmInfluence) this.bmInfluence = this.createDefaultBMInfluence();
+    const isElectionYear = (this.year % 2 === 1);
+    const cfg = CONFIG.BUSINESS_INFLUENCE || {};
+
+    const isSupport = side === 'support';
+    const enabledKey = isSupport ? 'donateCampaignEnabled' : 'fundOppositionEnabled';
+    const monthlyKey = isSupport ? 'donateCampaignMonthly' : 'fundOppositionMonthly';
+    const paidKey = isSupport ? 'donateCampaignPaidThisMonth' : 'fundOppositionPaidThisMonth';
+
+    let cleanAmt = Math.max(cfg.donateCampaignMin ?? 100, Math.round(Number(monthlyAmount) || 100));
+    if (isSupport) {
+      cleanAmt = Math.min(cfg.donateCampaignMax ?? 1000000, cleanAmt);
+    }
+    this.bmInfluence[monthlyKey] = cleanAmt;
+
+    if (!isElectionYear) {
+      this.bmInfluence[enabledKey] = false;
+      return { ok: false, reason: 'Campaign funding is only active during election years (odd years).' };
+    }
+
+    const alreadyPaid = Math.max(0, Math.round(this.bmInfluence[paidKey] || 0));
+
+    if (enabled) {
+      const delta = cleanAmt - alreadyPaid;
+      if (delta > 0) {
+        if (this.businessMoney < delta) {
+          return {
+            ok: false,
+            reason: `Insufficient Personal Funds! ($${delta.toLocaleString()} additional needed this month; Cash On Hand is $${this.businessMoney.toLocaleString()})`
+          };
+        }
+        this.businessMoney -= delta;
+        this.bmInfluence[paidKey] = cleanAmt;
+        this.bmInfluence.totalInfluenceSpent = (this.bmInfluence.totalInfluenceSpent || 0) + delta;
+        if (isSupport) {
+          this.bmInfluence.supportGoodwill = Math.min(100, (this.bmInfluence.supportGoodwill || 0) + Math.min(25, Math.max(3, Math.round(cleanAmt / 40000))));
+        }
+      } else if (delta < 0) {
+        // Lowered monthly slider in same month -> refund the difference
+        const refund = -delta;
+        this.businessMoney += refund;
+        this.bmInfluence[paidKey] = cleanAmt;
+        this.bmInfluence.totalInfluenceSpent = Math.max(0, (this.bmInfluence.totalInfluenceSpent || 0) - refund);
+      }
+      this.bmInfluence[enabledKey] = true;
+    } else {
+      this.bmInfluence[enabledKey] = false;
+      if (alreadyPaid > 0) {
+        this.businessMoney += alreadyPaid;
+        this.bmInfluence[paidKey] = 0;
+        this.bmInfluence.totalInfluenceSpent = Math.max(0, (this.bmInfluence.totalInfluenceSpent || 0) - alreadyPaid);
+      }
+    }
+
+    this.updateAIMayorSubsidies();
+    this.recalculateTotals();
+    return { ok: true, enabled, amount: cleanAmt };
+  }
+
+  // Records the month that just finished into anti-cheese accumulators
+  recordCompletedBusinessInfluenceMonth() {
+    if (!this.bmInfluence) return;
+    const inf = this.bmInfluence;
+    if (this.year % 2 === 1) {
+      if (inf.donateCampaignEnabled && (inf.donateCampaignPaidThisMonth || 0) > 0) {
+        inf.donateCampaignPaidSum = (inf.donateCampaignPaidSum || 0) + inf.donateCampaignPaidThisMonth;
+      }
+      if (inf.fundOppositionEnabled && (inf.fundOppositionPaidThisMonth || 0) > 0) {
+        inf.fundOppositionPaidSum = (inf.fundOppositionPaidSum || 0) + inf.fundOppositionPaidThisMonth;
+      }
+    }
+    if (inf.commissionPuffPieces && inf.commissionPuffPiecesPaid) {
+      inf.puffPiecesMonths = Math.min(24, (inf.puffPiecesMonths || 0) + 1);
+    }
+    if (inf.encourageDissent && inf.encourageDissentPaid) {
+      inf.encourageDissentMonths = Math.min(24, (inf.encourageDissentMonths || 0) + 1);
+    }
+    if (inf.leakScandal && inf.leakScandalPaid) {
+      inf.leakScandalMonths = Math.min(24, (inf.leakScandalMonths || 0) + 1);
+    }
+  }
+
+  // Bills active Business Man Influence toggles & election-year campaign sliders at the start of each new month
+  billBusinessInfluenceForNewMonth() {
+    if (!this.bmInfluence) this.bmInfluence = this.createDefaultBMInfluence();
+    const inf = this.bmInfluence;
+    const isElectionYear = (this.year % 2 === 1);
+
+    // Reset monthly paid flags
+    inf.commissionPuffPiecesPaid = false;
+    inf.fundPolicePrecinctPaid = false;
+    inf.encourageDissentPaid = false;
+    inf.leakScandalPaid = false;
+    inf.policeSlowdownPaid = false;
+    inf.donateCampaignPaidThisMonth = 0;
+    inf.fundOppositionPaidThisMonth = 0;
+
+    // 1. Bill ongoing monthly toggles
+    const toggleKeys = [
+      { key: 'commissionPuffPieces', paidKey: 'commissionPuffPiecesPaid', label: 'Commission Puff Pieces', support: true },
+      { key: 'fundPolicePrecinct', paidKey: 'fundPolicePrecinctPaid', label: 'Fund Police Precinct Equipment', support: true },
+      { key: 'encourageDissent', paidKey: 'encourageDissentPaid', label: 'Encourage Dissent', support: false },
+      { key: 'leakScandal', paidKey: 'leakScandalPaid', label: 'Leak City Hall Scandal', support: false },
+      { key: 'policeSlowdown', paidKey: 'policeSlowdownPaid', label: 'Orchestrate Police Slowdown', support: false }
+    ];
+
+    let anySupportPaid = false;
+    for (const item of toggleKeys) {
+      if (inf[item.key]) {
+        const cost = this.getBusinessInfluenceToggleCost(item.key);
+        if (this.businessMoney >= cost) {
+          this.businessMoney -= cost;
+          inf[item.paidKey] = true;
+          inf.totalInfluenceSpent = (inf.totalInfluenceSpent || 0) + cost;
+          if (item.support) {
+            anySupportPaid = true;
+            inf.supportGoodwill = Math.min(100, (inf.supportGoodwill || 0) + 6);
+          }
+        } else {
+          inf[item.key] = false;
+          if (this.playerRole === 'businessman') this.addAlert(`Influence option "${item.label}" ($${cost.toLocaleString()}/mo) turned off due to insufficient personal cash.`, 'warn');
+        }
+      }
+    }
+
+    // 2. Bill Election-Year Sliders (Donate to Campaign & Fund Opposition)
+    if (isElectionYear) {
+      if (inf.donateCampaignEnabled) {
+        const amt = Math.max(100, Math.min(1000000, Math.round(inf.donateCampaignMonthly || 10000)));
+        if (this.businessMoney >= amt) {
+          this.businessMoney -= amt;
+          inf.donateCampaignPaidThisMonth = amt;
+          inf.totalInfluenceSpent = (inf.totalInfluenceSpent || 0) + amt;
+          anySupportPaid = true;
+          inf.supportGoodwill = Math.min(100, (inf.supportGoodwill || 0) + Math.min(20, Math.max(3, Math.round(amt / 50000))));
+        } else {
+          inf.donateCampaignEnabled = false;
+          if (this.playerRole === 'businessman') this.addAlert(`Donate to Campaign ($${amt.toLocaleString()}/mo) turned off due to insufficient personal cash.`, 'warn');
+        }
+      }
+      if (inf.fundOppositionEnabled) {
+        const amt = Math.max(100, Math.round(inf.fundOppositionMonthly || 10000));
+        if (this.businessMoney >= amt) {
+          this.businessMoney -= amt;
+          inf.fundOppositionPaidThisMonth = amt;
+          inf.totalInfluenceSpent = (inf.totalInfluenceSpent || 0) + amt;
+        } else {
+          inf.fundOppositionEnabled = false;
+          if (this.playerRole === 'businessman') this.addAlert(`Fund Opposition ($${amt.toLocaleString()}/mo) turned off due to insufficient personal cash.`, 'warn');
+        }
+      }
+    } else {
+      inf.donateCampaignEnabled = false;
+      inf.fundOppositionEnabled = false;
+    }
+
+    // Gentle goodwill decay if no support actions are active this month
+    if (!anySupportPaid && (inf.supportGoodwill || 0) > 0) {
+      inf.supportGoodwill = Math.max(0, inf.supportGoodwill - 2);
+    }
+
+    this.updateAIMayorSubsidies();
+  }
+
+  // ==================== MAYOR COMMUNITY & COMMERCE EXECUTIVE ACTIONS ====================
+  getMayorCommunityToggleCost(key) {
+    const cfg = CONFIG.MAYOR_COMMUNITY || {};
+    const map = {
+      enforceStandards: cfg.enforceStandards?.cost ?? 1200,
+      weedOutCorruption: cfg.weedOutCorruption?.cost ?? 1500,
+      permitFreeze: cfg.permitFreeze?.cost ?? 1800,
+      antiBusinessFakeNews: cfg.antiBusinessFakeNews?.cost ?? 2200
+    };
+    return map[key] || 1500;
+  }
+
+  runMayorCityAudit() {
+    if (!this.mayorCommunity) this.mayorCommunity = this.createDefaultMayorCommunity();
+    const cfg = CONFIG.MAYOR_COMMUNITY?.cityAudit || { cost: 2500, clearMonths: 12 };
+    if (this.money < cfg.cost) {
+      return { ok: false, reason: `Insufficient City Funds ($${cfg.cost.toLocaleString()} required).` };
+    }
+    this.money -= cfg.cost;
+    this.mayorCommunity.auditClearMonths = cfg.clearMonths ?? 12;
+    this.mayorCommunity.totalCommunitySpent = (this.mayorCommunity.totalCommunitySpent || 0) + cfg.cost;
+
+    // Recover a portion of any recent silent tax break
+    let recovered = 0;
+    if (this.bmInfluence && (this.bmInfluence.supportGoodwill || 0) > 0) {
+      const bs = this.businessStats || {};
+      const netInc = Math.max(0, (bs.monthlyIncome || 0) - (bs.monthlyLoanPayments || 0));
+      recovered = Math.min(this.businessMoney, Math.round(netInc * 0.03 * 3));
+      if (recovered > 0) {
+        this.businessMoney -= recovered;
+        this.money += recovered;
+      }
+      this.bmInfluence.supportGoodwill = 0;
+    }
+
+    this.recalculateTotals();
+    this.addAlert(
+      recovered > 0
+        ? `CITY AUDIT COMPLETE: Recovered $${recovered.toLocaleString()} in underpaid Corporate Taxes and enforced full tax compliance for 12 months!`
+        : `CITY AUDIT COMPLETE: Corporate tax compliance locked at full rate for 12 months.`,
+      'info'
+    );
+    return { ok: true, recovered };
+  }
+
+  setMayorCommunityToggle(key, checked) {
+    if (!this.mayorCommunity) this.mayorCommunity = this.createDefaultMayorCommunity();
+    const mc = this.mayorCommunity;
+
+    if (key === 'backroomDeal') {
+      mc.backroomDeal = Boolean(checked);
+      this.recalculateTotals();
+      return { ok: true, checked: mc.backroomDeal };
+    }
+
+    const paidKeyMap = {
+      enforceStandards: 'enforceStandardsPaid',
+      weedOutCorruption: 'weedOutCorruptionPaid',
+      permitFreeze: 'permitFreezePaid',
+      antiBusinessFakeNews: 'antiBusinessFakeNewsPaid'
+    };
+    const paidKey = paidKeyMap[key];
+    if (!paidKey) return { ok: false, reason: 'Unknown Mayor Community action.' };
+
+    const cost = this.getMayorCommunityToggleCost(key);
+    if (checked) {
+      if (!mc[paidKey]) {
+        if (this.money < cost) {
+          return {
+            ok: false,
+            reason: `Insufficient City Funds! ($${cost.toLocaleString()}/mo required; Treasury has $${this.money.toLocaleString()})`
+          };
+        }
+        this.money -= cost;
+        mc[paidKey] = true;
+        mc.totalCommunitySpent = (mc.totalCommunitySpent || 0) + cost;
+      }
+      mc[key] = true;
+    } else {
+      mc[key] = false;
+      if (mc[paidKey]) {
+        this.money += cost;
+        mc[paidKey] = false;
+        mc.totalCommunitySpent = Math.max(0, (mc.totalCommunitySpent || 0) - cost);
+      }
+    }
+
+    this.recalculateOverlays();
+    this.recalculateTotals();
+    return { ok: true, checked };
+  }
+
+  billMayorCommunityForNewMonth() {
+    if (!this.mayorCommunity) this.mayorCommunity = this.createDefaultMayorCommunity();
+    const mc = this.mayorCommunity;
+    if ((mc.auditClearMonths || 0) > 0) {
+      mc.auditClearMonths = Math.max(0, mc.auditClearMonths - 1);
+    }
+
+    const items = [
+      { key: 'enforceStandards', paidKey: 'enforceStandardsPaid', label: 'Enforce Environmental Standards' },
+      { key: 'weedOutCorruption', paidKey: 'weedOutCorruptionPaid', label: 'Weed Out Corruption' },
+      { key: 'permitFreeze', paidKey: 'permitFreezePaid', label: 'Permit Freeze / Red Tape' },
+      { key: 'antiBusinessFakeNews', paidKey: 'antiBusinessFakeNewsPaid', label: 'Spread Anti-Business Fake News' }
+    ];
+
+    for (const it of items) {
+      mc[it.paidKey] = false;
+      if (mc[it.key]) {
+        const cost = this.getMayorCommunityToggleCost(it.key);
+        if (this.money >= cost) {
+          this.money -= cost;
+          mc[it.paidKey] = true;
+          mc.totalCommunitySpent = (mc.totalCommunitySpent || 0) + cost;
+        } else {
+          mc[it.key] = false;
+          if (this.playerRole === 'mayor') {
+            this.addAlert(`Mayor directive "${it.label}" ($${cost.toLocaleString()}/mo) turned off due to insufficient City Funds.`, 'warn');
+          }
+        }
+      }
+    }
+  }
+
+  // Weed Out Corruption: 3% monthly chance per corrupt business of detection.
+  // Fine = 8x baseIncome (e.g. $8,000 on L1 shop, $72,000 on L4 tower) — hurts noticeably without making Corrupt net less profitable than Good.
+  // Fine is deducted from Business Man's cash and does NOT become City Funds.
+  processWeedOutCorruptionChecks() {
+    const mc = this.mayorCommunity;
+    if (!mc || !mc.weedOutCorruption || !mc.weedOutCorruptionPaid) return;
+
+    const cfg = CONFIG.MAYOR_COMMUNITY?.weedOutCorruption || { detectChance: 0.03, fineBaseMult: 8 };
+    const chance = cfg.detectChance ?? 0.03;
+    const fineMult = cfg.fineBaseMult ?? 8;
+
+    for (let y = 0; y < this.size; y++) {
+      for (let x = 0; x < this.size; x++) {
+        const t = this.grid[y][x];
+        const b = t?.building;
+        if (!b || !b.ownedByPlayer || b.businessEthics !== 'corrupt') continue;
+        if (Math.random() < chance) {
+          const info = this.getBusinessPropertyInfo(t);
+          const baseInc = info?.baseGoodIncome || 1000;
+          const fine = Math.round(baseInc * fineMult);
+          this.businessMoney -= fine; // Does NOT go to this.money (City Funds)
+          mc.corruptFinesIssued = (mc.corruptFinesIssued || 0) + 1;
+          mc.totalFinesLevied = (mc.totalFinesLevied || 0) + fine;
+          this.addAlert(
+            `CORRUPTION BUST at ${this.formatSquare(x, y)}! Investigators caught corrupt practices and fined Executive ${this.businessmanName || 'Vance'} $${fine.toLocaleString()}!`,
+            this.playerRole === 'mayor' ? 'combo' : 'danger',
+            { x, y }
+          );
+        }
+      }
+    }
+  }
+
+  // AI Mayor autonomously uses Commerce counter-actions when playing as Business Man
+  stepAIMayorCommunityCounterActions(mayorIsGood, underSabotage) {
+    if (this.playerRole !== 'businessman') return;
+    if (!this.mayorCommunity) this.mayorCommunity = this.createDefaultMayorCommunity();
+    const bs = this.businessStats || {};
+    const hasCorruptBiz = (bs.corruptCount || 0) > 0;
+
+    if (mayorIsGood) {
+      // Good AI Mayor uses Moral oversight against Corrupt businesses if treasury is healthy
+      this.setMayorCommunityToggle('enforceStandards', hasCorruptBiz && this.money >= 5000);
+      this.setMayorCommunityToggle('weedOutCorruption', hasCorruptBiz && this.money >= 6500);
+      this.setMayorCommunityToggle('permitFreeze', false);
+      this.setMayorCommunityToggle('antiBusinessFakeNews', false);
+      this.setMayorCommunityToggle('backroomDeal', false);
+    } else {
+      // Corrupt AI Mayor retaliates with Red Tape / Anti-Business Fake News if player is sabotaging or opposing
+      this.setMayorCommunityToggle('enforceStandards', false);
+      this.setMayorCommunityToggle('weedOutCorruption', false);
+      this.setMayorCommunityToggle('antiBusinessFakeNews', underSabotage && this.money >= 6000);
+      this.setMayorCommunityToggle('permitFreeze', underSabotage && this.playerRunningForMayor && this.money >= 7500);
+    }
+  }
+
+  // Dynamic News Feed for the Mayor's Desk Holo-Console & Business Man's Living Room TV:
+  // - Pro-Mayor propaganda appears ONLY when the Mayor (player or AI) is actively paying for "Release Fake News"
+  // - Anti-Mayor hit pieces appear ONLY when the Business Man is actively paying for "Bribe Journalist"
+  getCityNewsFeed() {
+    const isElectionYear = (this.year % 2 === 1);
+    const proMayorFakeActive = Boolean(
+      isElectionYear &&
+      this.activeCampaignOptions?.release_fake_news &&
+      this.paidThisMonth?.release_fake_news
+    );
+    const inf = this.bmInfluence || {};
+    const puffPiecesActive = Boolean(inf.commissionPuffPieces && inf.commissionPuffPiecesPaid);
+    const scandalLeakActive = Boolean(inf.leakScandal && inf.leakScandalPaid);
+    const antiBusinessFakeActive = Boolean(
+      this.mayorCommunity?.antiBusinessFakeNews &&
+      this.mayorCommunity?.antiBusinessFakeNewsPaid
+    );
+    const antiMayorFakeActive = Boolean(
+      (isElectionYear &&
+        this.playerRunningForMayor &&
+        this.bmActiveCampaignOptions?.bribe_journalist &&
+        this.bmPaidThisMonth?.bribe_journalist) ||
+      scandalLeakActive
+    );
+
+    const mayor = this.mayorName || 'Charles';
+    const bm = this.businessmanName || 'Vance';
+    const city = this.cityName || 'METROVALE';
+    const popStr = (this.population || 0).toLocaleString();
+    const morale = this.stats.avgMorale ?? this.stats.morale ?? 85;
+    const poll = this.stats.avgPollution ?? 0;
+    const crime = this.stats.avgCrime ?? 0;
+    const traffic = this.stats.avgTraffic ?? 0;
+    const tax = this.taxRate ?? 9;
+
+    const headlines = [];
+
+    if (puffPiecesActive) {
+      headlines.push({
+        type: 'pro_mayor',
+        tag: 'COMMISSIONED FEATURE (PRO-MAYOR)',
+        title: `METRO PROFILE: Mayor ${mayor}'s Parks & Infrastructure Earn Praise Across ${city}`,
+        body: `Sponsored lifestyle columns spotlight Mayor ${mayor}'s stewardship of ${city}'s ${popStr} residents and highlight strong business optimism.`
+      });
+    }
+
+    if (proMayorFakeActive) {
+      headlines.push({
+        type: 'pro_mayor',
+        tag: 'SPONSORED PRO-MAYOR REPORT',
+        title: `EXCLUSIVE: Mayor ${mayor} Hailed as Visionary Behind ${city}'s Boom (${popStr} Citizens!)`,
+        body: `City Hall insiders credit Mayor ${mayor}'s leadership for keeping public morale at ${morale}% and steering ${city} toward unprecedented prosperity. Critics are dismissed as out-of-touch.`
+      });
+      headlines.push({
+        type: 'pro_mayor',
+        tag: 'BREAKING PRO-MAYOR SPIN',
+        title: `POLL WATCH: Voters Rally Behind Mayor ${mayor} Ahead of Next Election`,
+        body: `Favorable commentators praise the ${tax}% municipal tax plan and recent infrastructure rollouts as proof that ${city} cannot afford a change in City Hall leadership.`
+      });
+    }
+
+    if (antiMayorFakeActive) {
+      const topIssue = poll >= 20
+        ? `${poll}% air pollution levels`
+        : (traffic >= 35 ? `${traffic}% street congestion` : (crime >= 18 ? `${crime}% neighborhood crime` : `${tax}% municipal taxes`));
+      headlines.push({
+        type: 'anti_mayor',
+        tag: 'INVESTIGATIVE EXPOSÉ (ANTI-MAYOR)',
+        title: `SCANDAL AT CITY HALL: Mayor ${mayor} Under Fire Over ${topIssue}!`,
+        body: `Hard-hitting columns slam Mayor ${mayor}'s administration for neglecting everyday citizens in ${city}, while business leader ${bm} gains traction as a bold alternative for Mayor.`
+      });
+      headlines.push({
+        type: 'anti_mayor',
+        tag: 'BREAKING ANTI-MAYOR PRESS',
+        title: `OPINION: Is ${mayor}'s Administration Running Out of Steam in ${city}?`,
+        body: `Anonymous sources question City Hall's budget priorities and urge voters to back fresh leadership on Jan 1 before ${city}'s growth stalls.`
+      });
+    }
+
+    if (antiBusinessFakeActive) {
+      headlines.push({
+        type: 'anti_mayor',
+        tag: 'CITY HALL BOYCOTT REPORT (ANTI-BUSINESS)',
+        title: `CONSUMER ALERT: Shoppers Urged to Boycott Executive ${bm}'s Businesses Across ${city}!`,
+        body: `Sensationalized reports question product quality at ${bm}'s commercial and industrial holdings, driving down customer foot traffic by 20%.`
+      });
+    }
+
+    // Neutral live city headlines (always shown below breaking stories, or as main feed when no fake news is active)
+    headlines.push({
+      type: 'neutral',
+      tag: `${city} DAILY BRIEF`,
+      title: `City Census Update: ${city} Reaches ${popStr} Residents (${morale}% Approval)`,
+      body: `Income Tax stands at ${tax}%, Corporate Tax at ${this.corpTaxRate ?? 5}%, and Business Subsidies at ${this.businessSubsidy || 0}%.`
+    });
+    headlines.push({
+      type: 'neutral',
+      tag: 'METRO TELEMETRY',
+      title: `Power Grid Generating ${this.stats.powerGenerated || 0} MW • Water Coverage at ${this.stats.waterCoverage ?? 100}%`,
+      body: `Citywide air pollution is averaging ${poll}% with an average crime index of ${crime}% across developed districts.`
+    });
+
+    return {
+      isBreaking: proMayorFakeActive || antiMayorFakeActive || puffPiecesActive || antiBusinessFakeActive,
+      proMayorFakeActive: proMayorFakeActive || puffPiecesActive,
+      antiMayorFakeActive,
+      headlines
+    };
   }
 
   getActiveCampaignCategory() {
@@ -3146,10 +4442,25 @@ class CityWorld {
       }
     }
 
-    // Select affordable options in the AI Mayor's category while keeping a safe city reserve ($1,500)
+    // Smart Election-Year Spending: save cash when approval is comfortably high (>75%) and nobody is challenging/opposing;
+    // go all-in when challenged or opposed by the Business Man!
+    const inf = this.bmInfluence || {};
+    const underThreat = Boolean(
+      this.playerRunningForMayor ||
+      inf.fundOppositionEnabled ||
+      inf.leakScandal ||
+      inf.encourageDissent ||
+      (this.stats.avgMorale ?? 85) < 75
+    );
+    const reserveTarget = underThreat ? 1200 : 8000;
+
     for (const opt of this.getCampaignOptions()) {
       if (opt.category !== targetCat) continue;
-      if (this.money - opt.cost >= 1500) {
+      if (!underThreat && opt.cost >= 2500) {
+        this.activeCampaignOptions[opt.id] = false;
+        continue;
+      }
+      if (this.money - opt.cost >= reserveTarget) {
         this.activeCampaignOptions[opt.id] = true;
       } else {
         this.activeCampaignOptions[opt.id] = false;
@@ -3187,14 +4498,89 @@ class CityWorld {
       campaignDelta += (monthsOn * opt.monthlyMod) - (monthsOff * opt.monthlyMod);
     }
 
-    const finalVotePct = Math.max(0, Math.min(100, Number((baseVote + campaignDelta).toFixed(2))));
+    // If the Business Man (player or AI) is running for Mayor, subtract their campaign impact (5x base) from the incumbent Mayor's vote share
+    let challengerDelta = 0;
+    if (this.playerRunningForMayor) {
+      const bmCat = this.getActiveBusinessCampaignCategory();
+      for (const opt of this.getBusinessCampaignOptions()) {
+        if (bmCat && opt.category !== bmCat) continue;
+        const monthsOn = Math.min(12, Math.max(0, this.bmCampaignMonthsActive?.[opt.id] || 0));
+        challengerDelta += monthsOn * opt.monthlyMod;
+      }
+    }
+
+    // Anti-cheese: use the running average of the hidden Income Tax + Corporate Tax penalties across the 2-year term
+    const avgHiddenTaxPenalty = (this.termTaxPenaltyMonths || 0) > 0
+      ? (this.termTaxPenaltySum / this.termTaxPenaltyMonths)
+      : this.calculateHiddenTaxElectionPenalty();
+    this.termTaxPenaltySum = 0;
+    this.termTaxPenaltyMonths = 0;
+
+    // Business Man Influence Election Modifiers (anti-cheese accumulated across the cycle):
+    // - Donate to Campaign: $12,000,000 net = +5% vote for incumbent Mayor
+    // - Fund Opposition: $12,000,000 net = -5% vote against incumbent Mayor (uncapped — can push vote to 0%)
+    // - Commission Puff Pieces: +0.15% per active month
+    // - Encourage Dissent: -0.15% per active month
+    // - Leak City Hall Scandal: -0.25% per active month
+    let influenceVoteDelta = 0;
+    if (this.bmInfluence) {
+      const inf = this.bmInfluence;
+      const infCfg = CONFIG.BUSINESS_INFLUENCE || {};
+      const dollarsPer5 = infCfg.campaignDollarsPer5Pct ?? 12000000;
+      const supportDonationVote = ((inf.donateCampaignPaidSum || 0) / dollarsPer5) * 5;
+      const opposeFundingVote = ((inf.fundOppositionPaidSum || 0) / dollarsPer5) * 5;
+      const puffVote = (inf.puffPiecesMonths || 0) * (infCfg.commissionPuffPieces?.monthlyVoteMod ?? 0.15);
+      const dissentVote = (inf.encourageDissentMonths || 0) * (infCfg.encourageDissent?.monthlyVoteMod ?? 0.15);
+      const scandalVote = (inf.leakScandalMonths || 0) * (infCfg.leakCityHallScandal?.monthlyVoteMod ?? 0.25);
+
+      influenceVoteDelta = supportDonationVote + puffVote - opposeFundingVote - dissentVote - scandalVote;
+
+      // Reset election-cycle influence accumulators after the Jan 1 vote
+      inf.donateCampaignPaidSum = 0;
+      inf.donateCampaignPaidThisMonth = 0;
+      inf.donateCampaignEnabled = false;
+      inf.fundOppositionPaidSum = 0;
+      inf.fundOppositionPaidThisMonth = 0;
+      inf.fundOppositionEnabled = false;
+      inf.puffPiecesMonths = 0;
+      inf.encourageDissentMonths = 0;
+      inf.leakScandalMonths = 0;
+    }
+
+    const finalVotePct = Math.max(0, Math.min(100, Number((baseVote + campaignDelta - challengerDelta - avgHiddenTaxPenalty + influenceVoteDelta).toFixed(2))));
     const mayorWon = finalVotePct >= 50;
 
     // Pause simulation so the player sees the election outcome
     this.speed = 0;
 
     if (this.playerRole === 'mayor') {
-      if (mayorWon) {
+      if (this.mayorResignAtEndOfTerm) {
+        const bmRanAgainstMayor = Boolean(this.playerRunningForMayor);
+        const newAiAlign = bmRanAgainstMayor
+          ? (this.aiBusinessmanAlignment === 'corrupt' ? 'corrupt' : 'good')
+          : (Math.random() < 0.5 ? 'good' : 'corrupt');
+        const newAiName = bmRanAgainstMayor
+          ? (this.businessmanName || this.pickRandomAIMayorName(this.mayorName))
+          : this.pickRandomAIMayorName(this.mayorName);
+        const retireRole = this.mayorResignRole || 'businessman';
+        this.mayorResignAtEndOfTerm = false;
+        this.playerRunningForMayor = false;
+        this.pendingElectionResult = {
+          year: this.year,
+          wasPlayerMayor: true,
+          mayorWon: false,
+          mayorResigned: true,
+          retireRole,
+          mayorName: this.mayorName || 'Charles',
+          votePct: finalVotePct,
+          newAiName,
+          newAiAlign
+        };
+        this.addAlert(
+          `END OF TERM ${this.year}: Mayor ${this.mayorName || 'Charles'} stepped down from City Hall to retire into public life. New Mayor ${newAiName} has taken office!`,
+          'info'
+        );
+      } else if (mayorWon) {
         this.pendingElectionResult = {
           year: this.year,
           wasPlayerMayor: true,
@@ -3207,8 +4593,14 @@ class CityWorld {
           'combo'
         );
       } else {
-        const newAiAlign = Math.random() < 0.5 ? 'good' : 'corrupt';
-        const newAiName = this.pickRandomAIMayorName(this.mayorName);
+        const bmRanAgainstMayor = Boolean(this.playerRunningForMayor);
+        const newAiAlign = bmRanAgainstMayor
+          ? (this.aiBusinessmanAlignment === 'corrupt' ? 'corrupt' : 'good')
+          : (Math.random() < 0.5 ? 'good' : 'corrupt');
+        const newAiName = bmRanAgainstMayor
+          ? (this.businessmanName || this.pickRandomAIMayorName(this.mayorName))
+          : this.pickRandomAIMayorName(this.mayorName);
+        this.playerRunningForMayor = false;
         this.pendingElectionResult = {
           year: this.year,
           wasPlayerMayor: true,
@@ -3668,11 +5060,19 @@ class CityWorld {
       businessmanName: this.businessmanName || 'Vance',
       businessMoney: this.businessMoney ?? (CONFIG.BUSINESS_STARTING_CASH || 20000),
       aiMayorAlignment: this.aiMayorAlignment || 'good',
-      commSubsidy: this.commSubsidy ?? 10,
-      indSubsidy: this.indSubsidy ?? 10,
+      aiBusinessmanAlignment: this.aiBusinessmanAlignment || 'good',
+      aiBusinessmanStance: this.aiBusinessmanStance || 'neutral',
+      hasPlayedBusinessmanBefore: Boolean(this.hasPlayedBusinessmanBefore),
+      previousPlayerBusinessState: this.previousPlayerBusinessState || null,
+      businessSubsidy: this.businessSubsidy ?? 0,
+      commSubsidy: this.businessSubsidy ?? 0,
+      indSubsidy: this.businessSubsidy ?? 0,
       homeResidence: this.homeResidence || { x: 19, y: 25 },
       money: this.money,
       taxRate: this.taxRate,
+      corpTaxRate: this.corpTaxRate ?? (CONFIG.DEFAULT_CORP_TAX_RATE ?? 5),
+      termTaxPenaltySum: this.termTaxPenaltySum || 0,
+      termTaxPenaltyMonths: this.termTaxPenaltyMonths || 0,
       population: this.population,
       year: this.year,
       month: this.month,
@@ -3685,6 +5085,14 @@ class CityWorld {
       campaignMonthsActive: this.campaignMonthsActive || {},
       totalCampaignSpent: this.totalCampaignSpent || 0,
       playerRunningForMayor: Boolean(this.playerRunningForMayor),
+      bmActiveCampaignOptions: this.bmActiveCampaignOptions || {},
+      bmPaidThisMonth: this.bmPaidThisMonth || {},
+      bmCampaignMonthsActive: this.bmCampaignMonthsActive || {},
+      bmTotalCampaignSpent: this.bmTotalCampaignSpent || 0,
+      bmInfluence: this.bmInfluence ? { ...this.bmInfluence } : this.createDefaultBMInfluence(),
+      mayorCommunity: this.mayorCommunity ? { ...this.mayorCommunity } : this.createDefaultMayorCommunity(),
+      mayorResignAtEndOfTerm: Boolean(this.mayorResignAtEndOfTerm),
+      mayorResignRole: this.mayorResignRole || 'businessman',
       aiBuildQueue: Array.isArray(this.aiBuildQueue) ? this.aiBuildQueue : [],
       aiBlocksBuilt: this.aiBlocksBuilt || 0,
       aiCivicBoxesBuilt: this.aiCivicBoxesBuilt || 0,
@@ -3701,11 +5109,17 @@ class CityWorld {
     this.businessmanName = data.businessmanName || 'Vance';
     this.businessMoney = data.businessMoney ?? (CONFIG.BUSINESS_STARTING_CASH || 20000);
     this.aiMayorAlignment = data.aiMayorAlignment || 'good';
-    this.commSubsidy = data.commSubsidy ?? 10;
-    this.indSubsidy = data.indSubsidy ?? 10;
+    this.aiBusinessmanAlignment = data.aiBusinessmanAlignment || (Math.random() < 0.5 ? 'good' : 'corrupt');
+    this.aiBusinessmanStance = data.aiBusinessmanStance || 'neutral';
+    this.hasPlayedBusinessmanBefore = Boolean(data.hasPlayedBusinessmanBefore);
+    this.previousPlayerBusinessState = data.previousPlayerBusinessState || null;
+    this.businessSubsidy = data.businessSubsidy ?? Math.round(((data.commSubsidy ?? 0) + (data.indSubsidy ?? 0)) / 2);
     this.homeResidence = data.homeResidence || { x: 19, y: 25 };
     this.money = data.money ?? CONFIG.STARTING_CASH;
     this.taxRate = data.taxRate ?? CONFIG.DEFAULT_TAX_RATE;
+    this.corpTaxRate = data.corpTaxRate ?? (CONFIG.DEFAULT_CORP_TAX_RATE ?? 5);
+    this.termTaxPenaltySum = data.termTaxPenaltySum || 0;
+    this.termTaxPenaltyMonths = data.termTaxPenaltyMonths || 0;
     this.year = data.year || 2088;
     this.month = data.month || 1;
     this.day = data.day || 1;
@@ -3717,6 +5131,14 @@ class CityWorld {
     this.campaignMonthsActive = data.campaignMonthsActive || {};
     this.totalCampaignSpent = data.totalCampaignSpent || 0;
     this.playerRunningForMayor = Boolean(data.playerRunningForMayor);
+    this.bmActiveCampaignOptions = data.bmActiveCampaignOptions || {};
+    this.bmPaidThisMonth = data.bmPaidThisMonth || {};
+    this.bmCampaignMonthsActive = data.bmCampaignMonthsActive || {};
+    this.bmTotalCampaignSpent = data.bmTotalCampaignSpent || 0;
+    this.bmInfluence = { ...this.createDefaultBMInfluence(), ...(data.bmInfluence || {}) };
+    this.mayorCommunity = { ...this.createDefaultMayorCommunity(), ...(data.mayorCommunity || {}) };
+    this.mayorResignAtEndOfTerm = Boolean(data.mayorResignAtEndOfTerm);
+    this.mayorResignRole = data.mayorResignRole || 'businessman';
     this.aiBuildQueue = Array.isArray(data.aiBuildQueue) ? data.aiBuildQueue : [];
     this.aiBlocksBuilt = typeof data.aiBlocksBuilt === 'number' ? data.aiBlocksBuilt : 0;
     this.aiCivicBoxesBuilt = typeof data.aiCivicBoxesBuilt === 'number' ? data.aiCivicBoxesBuilt : 0;

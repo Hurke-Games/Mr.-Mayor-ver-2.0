@@ -48,8 +48,8 @@
         <span id="street-hud-pop">4,250</span>
       </div>
       <button id="btn-street-lighting" class="street-mini-btn" title="Toggle Deep Blue / Ice-Blue Daylight">☀ / ☾</button>
-      <button id="btn-street-home-hq" class="street-mini-btn hidden" title="Open Business Portfolio & Residence HQ">🏠 PORTFOLIO HQ</button>
-      <button id="btn-indoor-exit-street" class="street-mini-btn accent hidden" title="Step out of Mayor's Office onto the Street">🚶 EXIT TO STREET</button>
+      <button id="btn-street-home-hq" class="street-mini-btn primary hidden" title="Return to your Business Home">🏠 RETURN HOME</button>
+      <button id="btn-indoor-exit-street" class="street-mini-btn accent hidden" title="Step out onto the Street">🚶 EXIT TO STREET</button>
       <button id="btn-street-enter-hall" class="street-mini-btn primary" title="Enter City Hall / Mayor's Office">🏛 MAYOR'S OFFICE</button>
     </div>
 
@@ -127,7 +127,46 @@
       <div id="portfolio-modal-body" style="text-align:left;margin-bottom:16px;"></div>
       <div style="display:flex;gap:10px;">
         <button id="btn-portfolio-to-map" class="cyber-btn primary" style="flex:1;">🗺 VIEW PORTFOLIO MAP</button>
-        <button id="btn-close-portfolio" class="cyber-btn" style="flex:1;">🚶 STEP OUTSIDE TO STREET</button>
+        <button id="btn-close-portfolio" class="cyber-btn" style="flex:1;">✕ CLOSE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Business Man Home Coffee-Table Tablet Modal (Run for Mayor & Campaign Options) -->
+  <div id="bm-tablet-modal" class="modal-overlay hidden">
+    <div class="start-menu-box" style="width:min(760px, 95vw);max-height:88vh;overflow-y:auto;">
+      <div class="cyber-badge" style="border-color:#38bdf8;color:#7dd3fc;">EXECUTIVE TABLET // PERSONAL TERMINAL</div>
+      <h2 id="bm-tablet-title" style="color:#fff;margin-bottom:4px;">EXECUTIVE TABLET</h2>
+      <p id="bm-tablet-subtitle" style="font-size:11px;color:#7dd3fc;margin-bottom:14px;">MAYORAL CAMPAIGN FILING & EXECUTIVE ACTIONS</p>
+      <div id="bm-tablet-body" style="text-align:left;margin-bottom:16px;"></div>
+      <div style="display:flex;gap:10px;">
+        <button id="btn-close-bm-tablet" class="cyber-btn primary" style="flex:1;">✓ PUT DOWN TABLET</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mayor's Office Desk Community & Commerce Terminal Modal -->
+  <div id="mayor-community-modal" class="modal-overlay hidden">
+    <div class="start-menu-box" style="width:min(780px, 95vw);max-height:88vh;overflow-y:auto;">
+      <div class="cyber-badge" style="border-color:#38bdf8;color:#7dd3fc;">MAYOR'S DESK // COMMUNITY & COMMERCE TERMINAL</div>
+      <h2 id="mayor-community-title" style="color:#fff;margin-bottom:4px;">MAYOR'S COMMUNITY MENU</h2>
+      <p id="mayor-community-subtitle" style="font-size:11px;color:#7dd3fc;margin-bottom:14px;">EXECUTIVE GOVERNANCE, COMMERCE POLICY & RETIREMENT</p>
+      <div id="mayor-community-body" style="text-align:left;margin-bottom:16px;"></div>
+      <div style="display:flex;gap:10px;">
+        <button id="btn-close-mayor-community" class="cyber-btn primary" style="flex:1;">✓ CLOSE DESK TERMINAL</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- City News Feed Pop-up Modal (Mayor's Desk Holo-Console & Business Man's Living Room TV) -->
+  <div id="news-feed-modal" class="modal-overlay hidden">
+    <div class="start-menu-box" style="width:min(640px, 95vw);max-height:86vh;overflow-y:auto;">
+      <div id="news-feed-badge" class="cyber-badge" style="border-color:#38bdf8;color:#7dd3fc;">METROVALE BROADCAST NETWORK // LIVE NEWS FEED</div>
+      <h2 id="news-feed-title" style="color:#fff;margin-bottom:4px;">CITY NEWS FEED</h2>
+      <p id="news-feed-subtitle" style="font-size:11px;color:#7dd3fc;margin-bottom:14px;">LIVE METROPOLITAN HEADLINES & ELECTION COVERAGE</p>
+      <div id="news-feed-body" style="text-align:left;margin-bottom:16px;"></div>
+      <div style="display:flex;gap:10px;">
+        <button id="btn-close-news-feed-modal" class="cyber-btn primary" style="flex:1;">✕ CLOSE NEWS FEED</button>
       </div>
     </div>
   </div>
@@ -292,25 +331,26 @@
           <span id="tax-rate-val">9%</span>
         </div>
         <div class="tax-row">
-          <span>City Tax Rate</span>
+          <span>Income Tax Rate</span>
           <span style="color:#94a3b8;font-size:10px;">(Low = +Morale)</span>
         </div>
-        <input id="tax-slider" type="range" min="1" max="20" value="9" />
+        <input id="tax-slider" type="range" min="1" max="20" value="9" title="Municipal Income Tax (1% - 20%)" />
 
         <div class="tax-row" style="margin-top:6px;">
-          <span>Commercial Subsidy</span>
-          <strong id="comm-subsidy-val" style="color:#38bdf8;">0%</strong>
+          <span>Corporate Tax Rate</span>
+          <strong id="corp-tax-rate-val" style="color:#fb923c;">5%</strong>
         </div>
-        <input id="comm-subsidy-slider" type="range" min="0" max="50" value="0" title="Speeds Commercial growth & boosts output" />
+        <input id="corp-tax-slider" type="range" min="0" max="20" value="5" title="Monthly Corporate Tax collected from Business Man net profits (0% - 20%)" />
 
         <div class="tax-row" style="margin-top:6px;">
-          <span>Industrial Subsidy</span>
-          <strong id="ind-subsidy-val" style="color:#fbbf24;">0%</strong>
+          <span>Business Subsidy</span>
+          <strong id="business-subsidy-val" style="color:#38bdf8;">0%</strong>
         </div>
-        <input id="ind-subsidy-slider" type="range" min="0" max="50" value="0" title="Speeds Industrial growth & boosts output" />
+        <input id="business-subsidy-slider" type="range" min="0" max="50" value="0" title="Merged Commercial & Industrial Subsidy (0% - 50%)" />
 
         <div class="budget-mini">
           <span>Tax Rev: <strong id="stat-tax-income" style="color:#4ade80;">+$0</strong></span>
+          <span>Corp Tax: <strong id="stat-corp-tax" style="color:#fb923c;">+$0</strong></span>
           <span>Upkeep: <strong id="stat-upkeep" style="color:#f87171;">-$0</strong></span>
         </div>
       </div>
@@ -318,7 +358,7 @@
       <!-- Business Man Portfolio Map Interface Card (shown in 2D Map when playing as Business Man) -->
       <div id="business-map-summary-card" class="holo-card hidden">
         <div class="card-title">
-          <span>💼 BUSINESS PORTFOLIO MAP</span>
+          <span>💼 REAL ESTATE & PORTFOLIO</span>
           <span id="bm-map-mayor-type" style="color:#4ade80;">GOOD MAYOR</span>
         </div>
         <div class="insp-row">
@@ -337,6 +377,10 @@
           <span>Monthly Loan Payments:</span>
           <strong id="bm-map-loan-pmt" style="color:#f87171;">-$0 / mo</strong>
         </div>
+        <div class="insp-row">
+          <span>Corporate Tax (<span id="bm-map-corp-tax-rate">5%</span>):</span>
+          <strong id="bm-map-corp-tax-paid" style="color:#fb923c;">-$0 / mo</strong>
+        </div>
         <div class="insp-row" style="border-top:1px solid rgba(56,189,248,0.25);padding-top:4px;margin-top:4px;">
           <span>Net Monthly Cash Flow:</span>
           <strong id="bm-map-net-flow" style="color:#4ade80;font-size:13px;">+$0 / mo</strong>
@@ -350,18 +394,12 @@
           <strong id="bm-map-owned">0 (0 Comm / 0 Ind)</strong>
         </div>
         <div class="insp-row">
-          <span>Mayor Subsidies:</span>
-          <span>Comm <strong id="bm-map-comm-sub" style="color:#38bdf8;">0%</strong> | Ind <strong id="bm-map-ind-sub" style="color:#fbbf24;">0%</strong></span>
-        </div>
-        <div style="margin:6px 0;padding:6px;background:rgba(15,23,42,0.85);border:1px solid rgba(250,204,21,0.35);border-radius:4px;">
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:10.5px;font-weight:700;color:#fde047;">
-            <input type="checkbox" id="chk-map-run-for-mayor" style="width:14px;height:14px;accent-color:#fde047;cursor:pointer;" />
-            <span id="lbl-map-run-for-mayor">🗳 Run for Mayor (Next Election: Jan 1, 2032)</span>
-          </label>
+          <span>Mayor Business Subsidy:</span>
+          <strong id="bm-map-biz-sub" style="color:#38bdf8;">0%</strong>
         </div>
         <div id="bm-map-owned-list" style="max-height:110px;overflow-y:auto;margin:6px 0;padding-top:4px;border-top:1px solid rgba(56,189,248,0.2);"></div>
-        <button id="btn-bm-open-portfolio-map" class="cyber-btn small primary" style="width:100%;margin-top:4px;">
-          🏠 OPEN RESIDENCE PORTFOLIO HQ
+        <button id="btn-bm-open-portfolio-map" class="cyber-btn small accent" style="width:100%;margin-top:4px;">
+          💼 OPEN PORTFOLIO LEDGER
         </button>
       </div>
 
@@ -460,6 +498,20 @@
             <input id="input-mayor-name" class="mayor-name-input" type="text" value="Charles" maxlength="22" placeholder="Enter Mayor Name..." />
           </div>
 
+          <div class="mayor-name-setup" style="margin-top:-6px;">
+            <label for="input-ai-bm-name" class="mayor-name-label">AI BUSINESS MAN NAME:</label>
+            <input id="input-ai-bm-name" class="mayor-name-input" type="text" value="Vance" maxlength="22" placeholder="Enter Business Man Name..." />
+          </div>
+
+          <div class="mayor-name-setup" style="margin-top:-6px;">
+            <label for="select-ai-bm-type" class="mayor-name-label">AI BUSINESS MAN ALIGNMENT:</label>
+            <select id="select-ai-bm-type" class="mayor-name-input" style="width:210px;cursor:pointer;">
+              <option value="random" selected>Random Disposition</option>
+              <option value="good">Good / Ethical Business Man</option>
+              <option value="corrupt">Corrupt Business Man</option>
+            </select>
+          </div>
+
           <div class="menu-btn-stack">
             <button id="btn-start-street-showcase" class="cyber-btn accent">🚶 WALK THE STREETS OF METROVALE (SHOWCASE)</button>
             <button id="btn-start-new" class="cyber-btn primary">▶ START NEW CITY ($5,000 STARTING CASH)</button>
@@ -481,9 +533,9 @@
           <div class="mayor-name-setup" style="margin-top:-6px;">
             <label for="select-ai-mayor-type" class="mayor-name-label">COMPUTER MAYOR ALIGNMENT:</label>
             <select id="select-ai-mayor-type" class="mayor-name-input" style="width:210px;cursor:pointer;">
+              <option value="random" selected>Random Disposition</option>
               <option value="good">Honest / Reformer Mayor (Rewards Good)</option>
               <option value="corrupt">Corrupt Mayor (Rewards Corrupt)</option>
-              <option value="random">Random Disposition</option>
             </select>
           </div>
 
