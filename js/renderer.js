@@ -148,6 +148,7 @@ class IsoRenderer {
       if (b.zoneType === 'ind') return lvl === 1 ? 14 : lvl === 2 ? 24 : lvl === 3 ? 34 : 54;
     }
     if ((b.size || 1) >= 5) return 52;
+    if ((b.size || 1) === 3) return 48;
     if ((b.size || 1) === 2) return 46;
     if (['hospital', 'nuclear_plant', 'coal_plant', 'police', 'scrubber'].includes(b.id)) return 32;
     if (b.category === 'roads') return 4;
@@ -743,7 +744,40 @@ class IsoRenderer {
     if (b.category === 'roads') {
       this.drawRoadTile(ctx, tile, cx, cy, hw, hh);
       if (b.id === 'railway_station') {
-        this.drawStatusIcons(ctx, tile, cx, cy - 46);
+        if ((b.size || 1) > 1) {
+          const ox = b.originX ?? tile.x;
+          const oy = b.originY ?? tile.y;
+          const sz = b.size || 2;
+          const frontX = (this.cosRot + this.sinRot) >= 0 ? (ox + sz - 1) : ox;
+          const frontY = (this.cosRot - this.sinRot) >= 0 ? (oy + sz - 1) : oy;
+          if (tile.x === frontX && tile.y === frontY) {
+            const centerIso = this.gridToIso(ox + (sz - 1) * 0.5, oy + (sz - 1) * 0.5);
+            // 2x2 Railway Station Terminal Concourse & Arched Canopy
+            this.drawIsoBox(
+              ctx, centerIso.x, centerIso.y + 6, 86, 43, 24,
+              'rgba(34, 211, 238, 0.86)',
+              'rgba(14, 116, 144, 0.92)',
+              'rgba(8, 145, 178, 0.90)',
+              '#67e8f9',
+              'rgba(224, 242, 254, 0.88)'
+            );
+            this.drawIsoBox(
+              ctx, centerIso.x, centerIso.y - 20, 62, 31, 16,
+              'rgba(103, 232, 249, 0.90)',
+              'rgba(22, 78, 99, 0.92)',
+              'rgba(14, 116, 144, 0.90)',
+              '#00f5d4',
+              'rgba(224, 242, 254, 0.92)'
+            );
+            ctx.fillStyle = '#fde047';
+            ctx.beginPath();
+            ctx.arc(centerIso.x, centerIso.y - 40, 3.6, 0, Math.PI * 2);
+            ctx.fill();
+            this.drawStatusIcons(ctx, tile, centerIso.x, centerIso.y - 64);
+          }
+        } else {
+          this.drawStatusIcons(ctx, tile, cx, cy - 46);
+        }
       }
       return;
     }
@@ -773,7 +807,7 @@ class IsoRenderer {
       if (tile.x !== frontX || tile.y !== frontY) return;
       const centerIso = this.gridToIso(ox + (sz - 1) * 0.5, oy + (sz - 1) * 0.5);
       this.drawSpecialBuilding(ctx, tile, centerIso.x, centerIso.y, hw * sz, hh * sz);
-      this.drawStatusIcons(ctx, tile, centerIso.x, centerIso.y - (sz >= 5 ? 96 : 72));
+      this.drawStatusIcons(ctx, tile, centerIso.x, centerIso.y - (sz >= 5 ? 96 : sz >= 3 ? 84 : 72));
       return;
     }
 
@@ -899,8 +933,8 @@ class IsoRenderer {
       ctx.stroke();
     }
 
-    // 3. Draw Railway Station overhead platform & street entry/exit stair towers where road & rail cross
-    if (b.id === 'railway_station') {
+    // 3. Draw 1x1 legacy Railway Station overhead platform if size === 1
+    if (b.id === 'railway_station' && (b.size || 1) === 1) {
       // Street-level boarding stair/elevator towers on both sidewalks
       this.drawIsoBox(
         ctx, cx - 14, cy + 2, 12, 6, 18,
@@ -1227,90 +1261,115 @@ class IsoRenderer {
       }
 
       case 'solar_plant': {
-        // Angled photovoltaic glass panels
+        // 2x2 Angled photovoltaic glass panel array
+        const sScale = (tile.building?.size || 1) >= 2 ? 1.95 : 1.0;
         this.drawIsoBox(
-          ctx, cx, cy + 2, 42, 21, 8,
+          ctx, cx, cy + Math.round(3 * sScale), Math.round(42 * sScale), Math.round(21 * sScale), Math.round(7 * sScale),
           'rgba(56, 189, 248, 0.85)',
           'rgba(14, 116, 144, 0.85)',
           'rgba(2, 132, 199, 0.85)',
           '#fde047'
         );
         ctx.strokeStyle = '#fde047';
-        ctx.lineWidth = 1;
+        ctx.lineWidth = sScale > 1 ? 1.4 : 1;
         ctx.beginPath();
-        ctx.moveTo(cx - 12, cy - 8);
-        ctx.lineTo(cx + 12, cy - 8);
-        ctx.moveTo(cx, cy - 14);
-        ctx.lineTo(cx, cy - 2);
+        ctx.moveTo(cx - 14 * sScale, cy - 7 * sScale);
+        ctx.lineTo(cx + 14 * sScale, cy - 7 * sScale);
+        ctx.moveTo(cx, cy - 14 * sScale);
+        ctx.lineTo(cx, cy - 1 * sScale);
         ctx.stroke();
         break;
       }
 
       case 'coal_plant': {
-        // Coal Power Station with twin tall puffing smokestacks
+        // 2x2 Coal Power Station with twin tall puffing smokestacks
+        const cScale = (tile.building?.size || 1) >= 2 ? 1.85 : 1.0;
         this.drawIsoBox(
-          ctx, cx, cy + 3, 44, 22, 26,
-          'rgba(249, 115, 22, 0.82)',
-          'rgba(124, 45, 18, 0.9)',
-          'rgba(154, 52, 18, 0.88)',
+          ctx, cx, cy + Math.round(3 * cScale), Math.round(44 * cScale), Math.round(22 * cScale), Math.round(22 * cScale),
+          'rgba(249, 115, 22, 0.84)',
+          'rgba(124, 45, 18, 0.92)',
+          'rgba(154, 52, 18, 0.90)',
           '#fb923c',
-          'rgba(254, 215, 170, 0.75)'
+          'rgba(254, 215, 170, 0.78)'
         );
+        const stW = Math.round(6 * cScale);
+        const stH = Math.round(20 * cScale);
         ctx.fillStyle = '#431407';
         ctx.strokeStyle = '#fb923c';
-        ctx.fillRect(cx - 9, cy - 44, 6, 20);
-        ctx.strokeRect(cx - 9, cy - 44, 6, 20);
-        ctx.fillRect(cx + 4, cy - 44, 6, 20);
-        ctx.strokeRect(cx + 4, cy - 44, 6, 20);
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(cx - Math.round(10 * cScale), cy - Math.round(40 * cScale), stW, stH);
+        ctx.strokeRect(cx - Math.round(10 * cScale), cy - Math.round(40 * cScale), stW, stH);
+        ctx.fillRect(cx + Math.round(4 * cScale), cy - Math.round(40 * cScale), stW, stH);
+        ctx.strokeRect(cx + Math.round(4 * cScale), cy - Math.round(40 * cScale), stW, stH);
         if (Math.random() < 0.3) {
-          this.entities.emitSmoke(tile.x, tile.y, 45, 'rgba(148, 163, 184, 0.65)');
+          this.entities.emitSmoke(tile.x, tile.y, Math.round(44 * cScale), 'rgba(148, 163, 184, 0.65)');
         }
         break;
       }
 
       case 'nuclear_plant': {
-        // Nuclear Fusion Plant with Cooling Towers & glowing reactor dome
+        // 3x3 Nuclear Power Plant with hyperbolic cooling tower & glowing containment dome
+        const nScale = (tile.building?.size || 1) >= 3 ? 2.45 : 1.0;
         this.drawIsoBox(
-          ctx, cx, cy + 4, 46, 23, 22,
-          'rgba(34, 211, 238, 0.82)',
-          'rgba(30, 27, 75, 0.9)',
-          'rgba(59, 7, 100, 0.88)',
-          '#22d3ee'
+          ctx, cx, cy + 4 * nScale, Math.round(48 * nScale), Math.round(24 * nScale), Math.round(20 * nScale),
+          'rgba(34, 211, 238, 0.84)',
+          'rgba(30, 27, 75, 0.92)',
+          'rgba(59, 7, 100, 0.90)',
+          '#22d3ee',
+          'rgba(186, 230, 253, 0.82)'
         );
-        // Twin cooling towers
-        for (const ox of [-9, 9]) {
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+        // Containment reactor dome on right half
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.62)';
+        ctx.strokeStyle = '#67e8f9';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(cx + 12 * nScale, cy - 16 * nScale, 11 * nScale, Math.PI, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Hyperbolic cooling tower(s) on left half
+        for (const ox of (nScale > 1 ? [-13 * nScale, 0] : [-9, 9])) {
+          if (nScale > 1 && ox === 0) continue;
+          const twBase = 9 * nScale;
+          const twWaist = 5.5 * nScale;
+          const twTop = 7 * nScale;
+          const yBot = cy - 14 * nScale;
+          const yMid = cy - 30 * nScale;
+          const yTop = cy - 46 * nScale;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
           ctx.strokeStyle = '#a855f7';
-          ctx.lineWidth = 1.4;
+          ctx.lineWidth = 1.8;
           ctx.beginPath();
-          ctx.moveTo(cx + ox - 6, cy - 18);
-          ctx.quadraticCurveTo(cx + ox - 3, cy - 30, cx + ox - 5, cy - 40);
-          ctx.lineTo(cx + ox + 5, cy - 40);
-          ctx.quadraticCurveTo(cx + ox + 3, cy - 30, cx + ox + 6, cy - 18);
+          ctx.moveTo(cx + ox - twBase, yBot);
+          ctx.quadraticCurveTo(cx + ox - twWaist, yMid, cx + ox - twTop, yTop);
+          ctx.lineTo(cx + ox + twTop, yTop);
+          ctx.quadraticCurveTo(cx + ox + twWaist, yMid, cx + ox + twBase, yBot);
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
         }
         if (Math.random() < 0.28) {
-          this.entities.emitSmoke(tile.x, tile.y, 42, 'rgba(103, 232, 249, 0.55)');
+          this.entities.emitSmoke(tile.x, tile.y, Math.round(44 * nScale), 'rgba(103, 232, 249, 0.55)');
         }
         break;
       }
 
       case 'police': {
-        // Cyber Police Precinct with flashing red/blue beacon
+        // 2x2 Police Precinct HQ with flashing red/blue beacon
+        const pScale = (tile.building?.size || 1) >= 2 ? 1.95 : 1.0;
         this.drawIsoBox(
-          ctx, cx, cy + 3, 40, 20, 26,
-          'rgba(59, 130, 246, 0.85)',
-          'rgba(23, 37, 84, 0.9)',
-          'rgba(30, 64, 175, 0.88)',
+          ctx, cx, cy + Math.round(3 * pScale), Math.round(42 * pScale), Math.round(21 * pScale), Math.round(20 * pScale),
+          'rgba(59, 130, 246, 0.86)',
+          'rgba(23, 37, 84, 0.92)',
+          'rgba(30, 64, 175, 0.90)',
           '#60a5fa',
           'rgba(191, 219, 254, 0.85)'
         );
         const flashRed = Math.floor(this.time * 6) % 2 === 0;
         ctx.fillStyle = flashRed ? '#ef4444' : '#38bdf8';
         ctx.beginPath();
-        ctx.arc(cx, cy - 28, 3.5, 0, Math.PI * 2);
+        ctx.arc(cx, cy - Math.round(22 * pScale), pScale > 1 ? 5.2 : 3.5, 0, Math.PI * 2);
         ctx.fill();
         break;
       }

@@ -67,7 +67,6 @@ class GameUI {
     const mapLayer = document.getElementById('city-map-hud-layer');
     const streetMinimapCard = document.getElementById('street-minimap-card');
     const streetToolsDock = document.getElementById('street-tools-dock');
-    const btnStreetLight = document.getElementById('btn-street-lighting');
     const btnHomeHq = document.getElementById('btn-street-home-hq');
     const btnIndoorExitStreet = document.getElementById('btn-indoor-exit-street');
     const btnStreetEnterHall = document.getElementById('btn-street-enter-hall');
@@ -89,7 +88,6 @@ class GameUI {
       mapLayer.classList.add('hidden');
       if (streetMinimapCard) streetMinimapCard.classList.add('hidden');
       if (streetToolsDock) streetToolsDock.classList.add('hidden');
-      if (btnStreetLight) btnStreetLight.classList.add('hidden');
       if (btnHomeHq) btnHomeHq.classList.add('hidden');
       if (btnIndoorExitStreet) btnIndoorExitStreet.classList.remove('hidden');
       if (btnStreetEnterHall) btnStreetEnterHall.classList.add('hidden');
@@ -130,7 +128,6 @@ class GameUI {
       mapLayer.classList.add('hidden');
       if (streetMinimapCard) streetMinimapCard.classList.remove('hidden');
       if (streetToolsDock) streetToolsDock.classList.remove('hidden');
-      if (btnStreetLight) btnStreetLight.classList.remove('hidden');
       if (btnIndoorExitStreet) btnIndoorExitStreet.classList.add('hidden');
       if (btnStreetEnterHall) btnStreetEnterHall.classList.toggle('hidden', isBM);
       if (streetControlsHint) {
@@ -199,15 +196,6 @@ class GameUI {
         if (window.cyberAudio) window.cyberAudio.playClick();
         this.streetView.moonwalkMode = chkMoonwalk.checked;
         chkMoonwalk.blur();
-      });
-    }
-
-    // Toggle Deep Blue (Image 1) vs Ice-Blue Daylight (Image 2)
-    const btnLight = document.getElementById('btn-street-lighting');
-    if (btnLight) {
-      btnLight.addEventListener('click', () => {
-        window.cyberAudio.playClick();
-        this.streetView.daylightMode = !this.streetView.daylightMode;
       });
     }
 
@@ -528,6 +516,11 @@ class GameUI {
       btnSoundToggle.classList.toggle('active-neon', on);
       const hudSound = document.getElementById('btn-hud-sound');
       if (hudSound) hudSound.textContent = on ? '🔊' : '🔇';
+      const optSound = document.getElementById('btn-opt-sound');
+      if (optSound) {
+        optSound.textContent = `🔊 SOUND SYNTH: ${on ? 'ONLINE [ON]' : 'MUTED [OFF]'}`;
+        optSound.classList.toggle('active-neon', on);
+      }
     };
     updateSoundBtnText();
 
@@ -661,10 +654,117 @@ class GameUI {
       this.openSaveLoadModal('save');
     });
 
+    const pauseModal = document.getElementById('in-game-menu-modal');
+    const optionsModal = document.getElementById('options-modal');
+    const btnPauseContinue = document.getElementById('btn-pause-continue');
+    const btnPauseSave = document.getElementById('btn-pause-save');
+    const btnPauseOptions = document.getElementById('btn-pause-options');
+    const btnPauseQuit = document.getElementById('btn-pause-quit');
+    const btnOptSound = document.getElementById('btn-opt-sound');
+    const btnOptMoonwalk = document.getElementById('btn-opt-moonwalk');
+    const btnCloseOptions = document.getElementById('btn-close-options');
+    let savedSpeedBeforePause = null;
+
+    const syncOptionsModalButtons = () => {
+      updateSoundBtnText();
+      if (btnOptMoonwalk) {
+        const isMoon = Boolean(this.streetView.moonwalkMode);
+        btnOptMoonwalk.textContent = `🚶 MOONWALK MODE: ${isMoon ? 'ON' : 'OFF'}`;
+        btnOptMoonwalk.classList.toggle('active-neon', isMoon);
+      }
+    };
+
+    const resumeFromPauseMenu = () => {
+      if (pauseModal) pauseModal.classList.add('hidden');
+      if (optionsModal) optionsModal.classList.add('hidden');
+      if (savedSpeedBeforePause !== null) {
+        this.world.speed = savedSpeedBeforePause;
+        savedSpeedBeforePause = null;
+        this.syncSpeedButtons();
+      }
+      this.updateHUD();
+    };
+
     btnHudMenu.addEventListener('click', () => {
       window.cyberAudio.playClick();
-      startModal.classList.remove('hidden');
+      if (pauseModal) {
+        if (savedSpeedBeforePause === null) {
+          savedSpeedBeforePause = this.world.speed;
+        }
+        this.world.speed = 0;
+        this.syncSpeedButtons();
+        const sub = document.getElementById('pause-menu-subtitle');
+        if (sub) {
+          const roleLabel = this.world.playerRole === 'businessman' ? 'BUSINESS MAN' : 'MAYOR';
+          sub.textContent = `${(this.world.cityName || 'METROVALE').toUpperCase()} • ${roleLabel}`;
+        }
+        pauseModal.classList.remove('hidden');
+      } else {
+        startModal.classList.remove('hidden');
+      }
     });
+
+    if (btnPauseContinue) {
+      btnPauseContinue.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        resumeFromPauseMenu();
+      });
+    }
+
+    let openedSaveFromPause = false;
+
+    if (btnPauseSave) {
+      btnPauseSave.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        openedSaveFromPause = true;
+        if (pauseModal) pauseModal.classList.add('hidden');
+        this.openSaveLoadModal('save');
+      });
+    }
+
+    if (btnPauseOptions) {
+      btnPauseOptions.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        if (pauseModal) pauseModal.classList.add('hidden');
+        syncOptionsModalButtons();
+        if (optionsModal) optionsModal.classList.remove('hidden');
+      });
+    }
+
+    if (btnPauseQuit) {
+      btnPauseQuit.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        if (pauseModal) pauseModal.classList.add('hidden');
+        if (optionsModal) optionsModal.classList.add('hidden');
+        savedSpeedBeforePause = null;
+        startModal.classList.remove('hidden');
+      });
+    }
+
+    if (btnOptSound) {
+      btnOptSound.addEventListener('click', () => {
+        window.cyberAudio.toggle();
+        syncOptionsModalButtons();
+      });
+    }
+
+    if (btnOptMoonwalk) {
+      btnOptMoonwalk.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        this.streetView.moonwalkMode = !this.streetView.moonwalkMode;
+        const chkMoon = document.getElementById('chk-moonwalk');
+        if (chkMoon) chkMoon.checked = this.streetView.moonwalkMode;
+        syncOptionsModalButtons();
+      });
+    }
+
+    if (btnCloseOptions) {
+      btnCloseOptions.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        if (optionsModal) optionsModal.classList.add('hidden');
+        if (pauseModal) pauseModal.classList.remove('hidden');
+      });
+    }
 
     btnSoundToggle.addEventListener('click', () => {
       window.cyberAudio.toggle();
@@ -692,6 +792,10 @@ class GameUI {
     document.getElementById('btn-close-saveload').addEventListener('click', () => {
       window.cyberAudio.playClick();
       document.getElementById('saveload-modal').classList.add('hidden');
+      if (openedSaveFromPause) {
+        openedSaveFromPause = false;
+        if (pauseModal) pauseModal.classList.remove('hidden');
+      }
     });
   }
 

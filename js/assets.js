@@ -23,16 +23,39 @@ const SPRITES = {
     'crosswalk': { sx: 458, sy: 112, sw: 120, sh: 258 },
 
     // Building Facade Sprites (tight building bounds flush with ground base)
-    'comm_1_bakery': { sx: 408, sy: 152, sw: 228, sh: 245, baseH: 255, doorRatio: 0.68, yOffset: 6 },
-    'comm_1_grocery': { sx: 434, sy: 170, sw: 176, sh: 226, baseH: 235, doorRatio: 0.70, yOffset: 11 },
-    'comm_1_cafe': { sx: 424, sy: 160, sw: 194, sh: 229, baseH: 245, doorRatio: 0.24, yOffset: 6 },
-    // 1x1 Civic / Emergency Buildings (1 street block wide ~246px, no growth scaling)
-    'fire': { sx: 404, sy: 136, sw: 249, sh: 247, baseH: 342, targetW: 246, targetH: 342, doorRatio: 0.50, yOffset: 6 },
-    'police': { sx: 164, sy: 60, sw: 929, sh: 691, baseH: 293, targetW: 246, targetH: 293, doorRatio: 0.43, yOffset: 16 },
-    // 2x2 Civic / Education Buildings (2 street blocks wide ~480-485px across 500px 2-slot span, no growth scaling)
-    'city_hall': { sx: 156, sy: 25, sw: 1147, sh: 810, baseH: 441, targetW: 480, targetH: 441, doorRatio: 0.50, yOffset: 13, spanBlocks: 2 },
-    'school': { sx: 82, sy: 66, sw: 1303, sh: 612, baseH: 296, targetW: 485, targetH: 296, doorRatio: 0.34, yOffset: 18, spanBlocks: 2 },
-    'university': { sx: 145, sy: 166, sw: 1192, sh: 693, baseH: 321, targetW: 480, targetH: 321, doorRatio: 0.50, yOffset: 13, spanBlocks: 2 },
+    'comm_1_bakery': { sx: 408, sy: 152, sw: 228, sh: 245, baseH: 255, doorRatio: 0.68, yOffset: 16 },
+    'comm_1_grocery': { sx: 434, sy: 170, sw: 176, sh: 226, baseH: 235, doorRatio: 0.70, yOffset: 18 },
+    'comm_1_cafe': { sx: 424, sy: 160, sw: 194, sh: 229, baseH: 245, doorRatio: 0.24, yOffset: 16 },
+    // Residential Zone Levels (1x1 lots, dedicated level sprites L0-L4)
+    'res_level0': { sx: 4, sy: 4, sw: 879, sh: 823, targetW: 242, targetH: 228, yOffset: 18, noDoor: true, noZoneMultiplier: true },
+    'res_level1': { sx: 4, sy: 4, sw: 823, sh: 896, targetW: 238, targetH: 272, doorRatio: 0.72, yOffset: 18, noZoneMultiplier: true },
+    'res_level2': { sx: 4, sy: 4, sw: 753, sh: 1133, targetW: 238, targetH: 362, doorRatio: 0.28, yOffset: 18, noZoneMultiplier: true },
+    'res_level3': { sx: 4, sy: 4, sw: 540, sh: 1099, targetW: 222, targetH: 444, doorRatio: 0.50, yOffset: 18, noZoneMultiplier: true },
+    'res_level4': { sx: 2, sy: 4, sw: 765, sh: 1366, targetW: 246, targetH: 500, doorRatio: 0.50, yOffset: 18, noZoneMultiplier: true },
+    // Industrial Zone Levels (1x1 lots, dedicated level sprites L1-L4)
+    'ind_level1': { sx: 4, sy: 4, sw: 853, sh: 802, targetW: 244, targetH: 254, doorRatio: 0.24, yOffset: 18, noZoneMultiplier: true },
+    'ind_level2': { sx: 4, sy: 4, sw: 983, sh: 958, targetW: 246, targetH: 308, doorRatio: 0.38, yOffset: 18, noZoneMultiplier: true },
+    'ind_level3': { sx: 0, sy: 1, sw: 896, sh: 1199, targetW: 246, targetH: 372, doorRatio: 0.50, yOffset: 18, noZoneMultiplier: true },
+    'ind_level4': { sx: 0, sy: 4, sw: 848, sh: 1259, targetW: 246, targetH: 438, doorRatio: 0.50, yOffset: 18, noZoneMultiplier: true },
+    // 1x1 Civic, Transit, Power & Eco Buildings
+    'fire': { sx: 404, sy: 136, sw: 249, sh: 247, baseH: 342, targetW: 246, targetH: 342, doorRatio: 0.50, yOffset: 16 },
+    'hospital': { sx: 4, sy: 4, sw: 1056, sh: 750, targetW: 246, targetH: 274, doorRatio: 0.48, yOffset: 18 },
+    'bus_station': { sx: 4, sy: 4, sw: 809, sh: 623, targetW: 244, targetH: 220, doorRatio: 0.71, yOffset: 18 },
+    'powerline_above': { sx: 4, sy: 4, sw: 561, sh: 1179, targetW: 204, targetH: 424, doorRatio: 0.50, yOffset: 18 },
+    'wind_plant': { sx: 4, sy: 4, sw: 578, sh: 1099, targetW: 230, targetH: 440, doorRatio: 0.49, yOffset: 18 },
+    'park': { sx: 4, sy: 4, sw: 917, sh: 745, targetW: 246, targetH: 232, doorRatio: 0.50, yOffset: 18 },
+    'scrubber': { sx: 4, sy: 4, sw: 703, sh: 953, targetW: 242, targetH: 352, doorRatio: 0.73, yOffset: 18 },
+    'water_pump': { sx: 4, sy: 4, sw: 992, sh: 780, targetW: 246, targetH: 254, doorRatio: 0.23, yOffset: 18 },
+    // Multi-Block Civic, Education, Transit, Power & Special Project Landmarks
+    'police': { sx: 164, sy: 60, sw: 929, sh: 691, baseH: 352, targetW: 472, targetH: 352, doorRatio: 0.43, yOffset: 28, spanBlocks: 2 },
+    'solar_plant': { sx: 4, sy: 4, sw: 1172, sh: 783, targetW: 478, targetH: 320, doorRatio: 0.80, yOffset: 18, spanBlocks: 2 },
+    'coal_plant': { sx: 4, sy: 4, sw: 841, sh: 886, targetW: 440, targetH: 462, doorRatio: 0.42, yOffset: 18, spanBlocks: 2 },
+    'city_hall': { sx: 156, sy: 25, sw: 1147, sh: 810, baseH: 441, targetW: 480, targetH: 441, doorRatio: 0.50, yOffset: 16, spanBlocks: 2 },
+    'school': { sx: 82, sy: 66, sw: 1303, sh: 612, baseH: 306, targetW: 488, targetH: 306, doorRatio: 0.34, yOffset: 38, spanBlocks: 2 },
+    'university': { sx: 145, sy: 166, sw: 1192, sh: 693, baseH: 321, targetW: 480, targetH: 321, doorRatio: 0.50, yOffset: 16, spanBlocks: 2 },
+    'railway_station': { sx: 4, sy: 4, sw: 939, sh: 690, targetW: 482, targetH: 354, doorRatio: 0.54, yOffset: 18, spanBlocks: 2 },
+    'nuclear_plant': { sx: 3, sy: 4, sw: 1018, sh: 931, targetW: 660, targetH: 520, doorRatio: 0.69, yOffset: 20, spanBlocks: 3 },
+    'stadium': { sx: 4, sy: 4, sw: 1325, sh: 717, targetW: 1080, targetH: 560, doorRatio: 0.50, yOffset: 20, spanBlocks: 5 },
 
     // Parallax Background Layers
     'bg_sky': { sx: 0, sy: 0, sw: 2752, sh: 1536 },
@@ -129,6 +152,52 @@ const SPRITES = {
   loaded: false
 };
 
+// Exact tight opaque source bounds for every _day building PNG — automatically synced 1:1
+// to the corresponding night sprite's targetW, targetH, doorRatio, yOffset, and spanBlocks.
+const DAY_BUILDING_BOUNDS = {
+  'comm_1_bakery': { sx: 292, sy: 36, sw: 431, sh: 472 },
+  'comm_1_grocery': { sx: 338, sy: 38, sw: 380, sh: 490 },
+  'comm_1_cafe': { sx: 265, sy: 42, sw: 498, sh: 480 },
+  'fire': { sx: 266, sy: 44, sw: 487, sh: 486 },
+  'police': { sx: 489, sy: 123, sw: 1834, sh: 1507 },
+  'city_hall': { sx: 214, sy: 16, sw: 2251, sh: 1584 },
+  'school': { sx: 58, sy: 98, sw: 2809, sh: 1297 },
+  'university': { sx: 192, sy: 192, sw: 2298, sh: 1331 },
+  'res_level0': { sx: 4, sy: 4, sw: 1016, sh: 991 },
+  'res_level1': { sx: 4, sy: 4, sw: 921, sh: 997 },
+  'res_level2': { sx: 4, sy: 0, sw: 839, sh: 1264 },
+  'res_level3': { sx: 4, sy: 4, sw: 682, sh: 1353 },
+  'res_level4': { sx: 1, sy: 4, sw: 767, sh: 1365 },
+  'ind_level1': { sx: 4, sy: 4, sw: 982, sh: 919 },
+  'ind_level2': { sx: 0, sy: 4, sw: 1024, sh: 1016 },
+  'ind_level3': { sx: 0, sy: 1, sw: 896, sh: 1199 },
+  'ind_level4': { sx: 0, sy: 4, sw: 848, sh: 1260 },
+  'bus_station': { sx: 4, sy: 4, sw: 1160, sh: 883 },
+  'railway_station': { sx: 4, sy: 3, sw: 1190, sh: 875 },
+  'powerline_above': { sx: 4, sy: 4, sw: 615, sh: 1354 },
+  'wind_plant': { sx: 4, sy: 4, sw: 720, sh: 1361 },
+  'solar_plant': { sx: 3, sy: 4, sw: 1258, sh: 840 },
+  'coal_plant': { sx: 4, sy: 1, sw: 973, sh: 1022 },
+  'nuclear_plant': { sx: 0, sy: 4, sw: 1024, sh: 945 },
+  'hospital': { sx: 4, sy: 4, sw: 1182, sh: 877 },
+  'stadium': { sx: 4, sy: 4, sw: 1354, sh: 734 },
+  'park': { sx: 4, sy: 1, sw: 1189, sh: 895 },
+  'scrubber': { sx: 4, sy: 4, sw: 877, sh: 1179 },
+  'water_pump': { sx: 4, sy: 0, sw: 1153, sh: 895 }
+};
+Object.keys(DAY_BUILDING_BOUNDS).forEach((baseKey) => {
+  const base = SPRITES.crops[baseKey];
+  if (!base) return;
+  const syncedW = base.targetW || Math.round((base.baseH || 250) * (base.sw / base.sh));
+  const syncedH = base.targetH || (base.baseH || 250);
+  SPRITES.crops[`${baseKey}_day`] = {
+    ...base,
+    ...DAY_BUILDING_BOUNDS[baseKey],
+    targetW: syncedW,
+    targetH: syncedH
+  };
+});
+
 function loadGameSprites(onComplete) {
   const manifest = {
     // 4-Layer Parallax Background System (in sprites/backgrounds/)
@@ -145,26 +214,86 @@ function loadGameSprites(onComplete) {
 
     // Indoor Locations (in sprites/backgrounds/Indoor locations/)
     'indoor_mayor_office': "sprites/backgrounds/Indoor locations/Mayor's Office.png",
+    'indoor_mayor_office_day': "sprites/backgrounds/Indoor locations/Mayor's office_day.png",
     'indoor_bm_home_poor': 'sprites/backgrounds/Indoor locations/Business home Poor.png',
+    'indoor_bm_home_poor_day': 'sprites/backgrounds/Indoor locations/Business Home Poor_day.png',
     'indoor_bm_home_mid': 'sprites/backgrounds/Indoor locations/Business Home Mid.png',
+    'indoor_bm_home_mid_day': 'sprites/backgrounds/Indoor locations/Business Home Mid_day.png',
     'indoor_bm_home_rich': 'sprites/backgrounds/Indoor locations/Business Home Rich.png',
+    'indoor_bm_home_rich_day': 'sprites/backgrounds/Indoor locations/Business Home Rich_Day.png',
 
-    // Storefront & Civic Building Facades
+    // Storefront, Zone, Civic, Transit, Power, Eco & Special Project Building Facades (Night + _day)
     'comm_1_bakery': 'sprites/buildings/bakery.png',
+    'comm_1_bakery_day': 'sprites/buildings/bakery_day.png',
     'comm_1_grocery': 'sprites/buildings/grocery.png',
+    'comm_1_grocery_day': 'sprites/buildings/grocery_day.png',
     'comm_1_cafe': 'sprites/buildings/cafe.png',
+    'comm_1_cafe_day': 'sprites/buildings/cafe_day.png',
+    'res_level0': 'sprites/buildings/res_level0.png',
+    'res_level0_day': 'sprites/buildings/res_level0_day.png',
+    'res_level1': 'sprites/buildings/res_level1.png',
+    'res_level1_day': 'sprites/buildings/res_level1_day.png',
+    'res_level2': 'sprites/buildings/res_level2.png',
+    'res_level2_day': 'sprites/buildings/res_level2_day.png',
+    'res_level3': 'sprites/buildings/res_level3.png',
+    'res_level3_day': 'sprites/buildings/res_level3_day.png',
+    'res_level4': 'sprites/buildings/res_level4.png',
+    'res_level4_day': 'sprites/buildings/res_level4_day.png',
+    'ind_level1': 'sprites/buildings/ind_level1.png',
+    'ind_level1_day': 'sprites/buildings/ind_level1_day.png',
+    'ind_level2': 'sprites/buildings/ind_level2.png',
+    'ind_level2_day': 'sprites/buildings/ind_level2_day.png',
+    'ind_level3': 'sprites/buildings/ind_level3.png',
+    'ind_level3_day': 'sprites/buildings/ind_level3_day.png',
+    'ind_level4': 'sprites/buildings/ind_level4.png',
+    'ind_level4_day': 'sprites/buildings/ind_level4_day.png',
     'fire': 'sprites/buildings/fire_station.png',
+    'fire_day': 'sprites/buildings/fire_station_day.png',
     'police': 'sprites/buildings/Police.png',
+    'police_day': 'sprites/buildings/Police_day.png',
+    'hospital': 'sprites/buildings/hospital.png',
+    'hospital_day': 'sprites/buildings/hospital_day.png',
     'city_hall': 'sprites/buildings/City_Hall.png',
+    'city_hall_day': 'sprites/buildings/City_Hall_day.png',
     'school': 'sprites/buildings/School.png',
+    'school_day': 'sprites/buildings/School+day.png',
     'university': 'sprites/buildings/University.png',
+    'university_day': 'sprites/buildings/University_day.png',
+    'bus_station': 'sprites/buildings/bus_station.png',
+    'bus_station_day': 'sprites/buildings/bus_station_day.png',
+    'railway_station': 'sprites/buildings/railway_station.png',
+    'railway_station_day': 'sprites/buildings/railway_station_day.png',
+    'powerline_above': 'sprites/buildings/powerline_above.png',
+    'powerline_above_day': 'sprites/buildings/powerline_above_day.png',
+    'wind_plant': 'sprites/buildings/wind_plant.png',
+    'wind_plant_day': 'sprites/buildings/wind_plant_day.png',
+    'solar_plant': 'sprites/buildings/solar_plant.png',
+    'solar_plant_day': 'sprites/buildings/solar_plant_day.png',
+    'coal_plant': 'sprites/buildings/coal_plant.png',
+    'coal_plant_day': 'sprites/buildings/coal_plant_day.png',
+    'nuclear_plant': 'sprites/buildings/nuclear_plant.png',
+    'nuclear_plant_day': 'sprites/buildings/nuclear_plant_day.png',
+    'stadium': 'sprites/buildings/stadium.png',
+    'stadium_day': 'sprites/buildings/stadium_day.png',
+    'park': 'sprites/buildings/park.png',
+    'park_day': 'sprites/buildings/park_day.png',
+    'scrubber': 'sprites/buildings/scrubber.png',
+    'scrubber_day': 'sprites/buildings/scrubber_day.png',
+    'water_pump': 'sprites/buildings/water_pump.png',
+    'water_pump_day': 'sprites/buildings/water_pump_day.png',
 
-    // Street Deck & Curb Sprites
+    // Street Deck & Curb Sprites (Night + _day props)
     'curb_left': 'sprites/ground/curb_left.png',
     'curb_mid': 'sprites/ground/curb_mid.png',
     'curb_right': 'sprites/ground/curb_right.png',
     'road_asphalt': 'sprites/ground/road_asphalt.png',
-    'crosswalk': 'sprites/ground/crosswalk.png'
+    'crosswalk': 'sprites/ground/crosswalk.png',
+    'street_lamp': 'sprites/ground/lamp.png',
+    'street_lamp_day': 'sprites/ground/lamp_day.png',
+    'street_trash_can': 'sprites/ground/trash_can.png',
+    'street_trash_can_day': 'sprites/ground/trash_can_day.png',
+    'street_bench': 'sprites/ground/bench.png',
+    'street_bench_day': 'sprites/ground/bench_day.png'
   };
 
   // Mr Mayor Character Animation Sprites (in sprites/Characters/Mr Mayor/)

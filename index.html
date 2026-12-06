@@ -47,7 +47,6 @@
         <span id="street-stat-pop-icon" class="street-stat-icon">👥</span>
         <span id="street-hud-pop">4,250</span>
       </div>
-      <button id="btn-street-lighting" class="street-mini-btn" title="Toggle Deep Blue / Ice-Blue Daylight">☀ / ☾</button>
       <button id="btn-street-home-hq" class="street-mini-btn primary hidden" title="Return to your Business Home">🏠 RETURN HOME</button>
       <button id="btn-indoor-exit-street" class="street-mini-btn accent hidden" title="Step out onto the Street">🚶 EXIT TO STREET</button>
       <button id="btn-street-enter-hall" class="street-mini-btn primary" title="Enter City Hall / Mayor's Office">🏛 MAYOR'S OFFICE</button>
@@ -572,6 +571,34 @@
           <button id="btn-scenarios" class="cyber-btn">❖ SCENARIOS [COMING SOON]</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ==================== IN-GAME PAUSE MENU MODAL ==================== -->
+  <div id="in-game-menu-modal" class="modal-overlay hidden">
+    <div class="start-menu-box" style="width:min(440px, 92vw);">
+      <div class="cyber-badge">CITY HALL // PAUSED</div>
+      <h2 style="margin-bottom:6px;color:#fff;letter-spacing:2px;">GAME MENU</h2>
+      <p id="pause-menu-subtitle" style="font-size:11px;color:#7dd3fc;margin-bottom:18px;letter-spacing:1px;">METROVALE</p>
+      <div class="menu-btn-stack">
+        <button id="btn-pause-continue" class="cyber-btn primary">▶ CONTINUE</button>
+        <button id="btn-pause-save" class="cyber-btn accent">💾 SAVE GAME</button>
+        <button id="btn-pause-options" class="cyber-btn">⚙ OPTIONS</button>
+        <button id="btn-pause-quit" class="cyber-btn danger">✕ QUIT WITHOUT SAVING</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== IN-GAME OPTIONS MODAL ==================== -->
+  <div id="options-modal" class="modal-overlay hidden">
+    <div class="start-menu-box" style="width:min(460px, 92vw);">
+      <div class="cyber-badge">SYSTEM CONFIGURATION</div>
+      <h2 style="margin-bottom:16px;color:#fff;letter-spacing:2px;">OPTIONS</h2>
+      <div class="menu-btn-stack" style="margin-bottom:14px;">
+        <button id="btn-opt-sound" class="cyber-btn">🔊 SOUND SYNTH: ONLINE [ON]</button>
+        <button id="btn-opt-moonwalk" class="cyber-btn">🚶 MOONWALK MODE: OFF</button>
+      </div>
+      <button id="btn-close-options" class="cyber-btn primary" style="width:100%;">← BACK TO MENU</button>
     </div>
   </div>
 

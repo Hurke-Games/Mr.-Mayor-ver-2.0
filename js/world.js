@@ -225,7 +225,10 @@ class CityWorld {
 
   isRoadSurface(tile) {
     if (!tile || !tile.building) return false;
-    return ['road', 'avenue', 'highway', 'railway_station'].includes(tile.building.id);
+    if (tile.building.id === 'railway_station') {
+      return Boolean(tile.building.hadUnderlyingRoad || (!tile.building.size && tile.building.underlyingRoad));
+    }
+    return ['road', 'avenue', 'highway'].includes(tile.building.id);
   }
 
   hasRail(tile) {
@@ -568,7 +571,83 @@ class CityWorld {
       return { ok: true, action: 'place' };
     }
 
-    // Multi-tile (e.g. 2x2 or 5x5) building validation & placement
+    // Special Case: 2x2 Railway Station — can straddle or sit adjacent to where roads and raised rail cross!
+    if (toolId === 'railway_station') {
+      const sz = tool.size || 2;
+      for (let dy = 0; dy < sz; dy++) {
+        for (let dx = 0; dx < sz; dx++) {
+          const sub = this.getTile(x + dx, y + dy);
+          if (!sub) return { ok: false, reason: `Not enough space at map edge for ${sz}x${sz} Railway Station` };
+          if (sub.terrain === 'river' || sub.terrain === 'lake') {
+            return { ok: false, reason: `Cannot build ${sz}x${sz} Railway Station on water` };
+          }
+          if (sub.building && sub.building.id === 'railway_station') {
+            return { ok: false, reason: 'Railway Station already built here' };
+          }
+          if (!free && sub.building && !['road', 'avenue', 'highway', 'monorail'].includes(sub.building.id)) {
+            return { ok: false, reason: 'Railway Station footprint blocked — bulldoze existing buildings first' };
+          }
+        }
+      }
+
+      if (!free) {
+        let hasRoadNear = false;
+        let hasRailNear = false;
+        for (let dy = -1; dy <= sz; dy++) {
+          for (let dx = -1; dx <= sz; dx++) {
+            const isCornerOutside = (dx < 0 || dx >= sz) && (dy < 0 || dy >= sz);
+            if (isCornerOutside) continue;
+            const ct = this.getTile(x + dx, y + dy);
+            if (this.isRoadSurface(ct)) hasRoadNear = true;
+            if (this.hasRail(ct)) hasRailNear = true;
+          }
+        }
+        if (!hasRoadNear || !hasRailNear) {
+          return { ok: false, reason: 'Railway Station must be placed where roads and raised rail cross or meet!' };
+        }
+        if (this.money < tool.cost) {
+          return { ok: false, reason: `Insufficient funds ($${tool.cost} needed)` };
+        }
+        this.money -= tool.cost;
+      }
+
+      for (let dy = 0; dy < sz; dy++) {
+        for (let dx = 0; dx < sz; dx++) {
+          const sub = this.getTile(x + dx, y + dy);
+          if (sub.building && (sub.building.size || 1) > 1) {
+            this.clearMultiTileBuildingAt(x + dx, y + dy);
+          }
+          const hadRoad = Boolean(sub.building && ['road', 'avenue', 'highway'].includes(sub.building.id));
+          const underlyingRoad = hadRoad ? sub.building.id : null;
+          if (sub.terrain === 'forest') sub.terrain = 'land';
+          sub.building = {
+            id: 'railway_station',
+            category: 'roads',
+            size: sz,
+            originX: x,
+            originY: y,
+            isOrigin: dx === 0 && dy === 0,
+            isRenderAnchor: dx === sz - 1 && dy === sz - 1,
+            hadUnderlyingRoad: hadRoad,
+            underlyingRoad,
+            hasElevatedRail: true,
+            level: 1,
+            pop: 0,
+            maxPop: 0,
+            construction: 0,
+            bridge: false,
+            placedTick: this.tickCount,
+            variant: (x * 7 + y * 13) % 3
+          };
+          sub.elevatedRail = true;
+        }
+      }
+
+      this.recalculateAll();
+      return { ok: true, action: 'place', cost: tool.cost };
+    }
+
+    // Multi-tile (e.g. 2x2, 3x3, or 5x5) building validation & placement
     if (footprint > 1) {
       for (let dy = 0; dy < footprint; dy++) {
         for (let dx = 0; dx < footprint; dx++) {
@@ -655,51 +734,6 @@ class CityWorld {
       tile.building = {
         id: toolId,
         category: 'roads',
-        hasElevatedRail: true,
-        level: 1,
-        pop: 0,
-        maxPop: 0,
-        construction: 0,
-        bridge: isWater,
-        placedTick: this.tickCount,
-        variant: (x * 7 + y * 13) % 3
-      };
-      tile.elevatedRail = true;
-      this.recalculateAll();
-      return { ok: true, action: 'place', cost: actualCost };
-    }
-
-    // Special Case 3: Railway Station — must be placed where roads and raised rail cross or meet
-    if (toolId === 'railway_station') {
-      if (tile.building && tile.building.id === 'railway_station') {
-        return { ok: false, reason: 'Railway Station already built here' };
-      }
-      const adjDirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-      const hasRoadHereOrAdj =
-        this.isRoadSurface(tile) ||
-        adjDirs.some(([dx, dy]) => this.isRoadSurface(this.getTile(x + dx, y + dy)));
-      const hasRailHereOrAdj =
-        this.hasRail(tile) ||
-        adjDirs.some(([dx, dy]) => this.hasRail(this.getTile(x + dx, y + dy)));
-
-      if (!free && (!hasRoadHereOrAdj || !hasRailHereOrAdj)) {
-        return { ok: false, reason: 'Railway Station must be placed where roads and raised rail cross!' };
-      }
-      if (!free && tile.building && !['road', 'avenue', 'highway', 'monorail'].includes(tile.building.id)) {
-        return { ok: false, reason: 'Place Railway Station on a road/rail crossing — bulldoze other buildings first' };
-      }
-      if (!free && this.money < actualCost) {
-        return { ok: false, reason: `Insufficient funds ($${actualCost} needed)` };
-      }
-      if (!free) this.money -= actualCost;
-      const underlyingRoad = (tile.building && ['road', 'avenue', 'highway'].includes(tile.building.id))
-        ? tile.building.id
-        : 'road';
-      if (tile.terrain === 'forest') tile.terrain = 'land';
-      tile.building = {
-        id: 'railway_station',
-        category: 'roads',
-        underlyingRoad,
         hasElevatedRail: true,
         level: 1,
         pop: 0,
@@ -898,7 +932,9 @@ class CityWorld {
           if (def && def.powerGen) {
             const plantHasWater = ignoreWaterRequirement || Boolean(t.watered);
             if (plantHasWater) {
-              totalGen += def.powerGen;
+              if (!((t.building.size || 1) > 1 && !t.building.isOrigin)) {
+                totalGen += def.powerGen;
+              }
               t.powered = true;
               queue.push([x, y]);
               visited.add(`${x},${y}`);
@@ -1097,7 +1133,7 @@ class CityWorld {
     for (let y = 0; y < this.size; y++) {
       for (let x = 0; x < this.size; x++) {
         const t = this.grid[y][x];
-        if (t.building && t.building.id === 'railway_station' && t.powered && t.watered) {
+        if (t.building && t.building.id === 'railway_station' && (!((t.building.size || 1) > 1 && !t.building.isOrigin)) && t.powered && t.watered) {
           activeRailStationCount++;
         }
       }
@@ -1159,7 +1195,9 @@ class CityWorld {
         // Power plants only emit pollution when operational (watered)
         if (def.pollution && def.pollution > 0 && isOnline) {
           const rad = def.radius || 6;
-          this.applyRadialEffect(x, y, rad, (nt, falloff) => {
+          const pCx = (b.size || 1) > 1 ? x + Math.floor(b.size / 2) : x;
+          const pCy = (b.size || 1) > 1 ? y + Math.floor(b.size / 2) : y;
+          this.applyRadialEffect(pCx, pCy, rad, (nt, falloff) => {
             nt.pollution += def.pollution * falloff;
             nt.morale -= def.pollution * 0.4 * falloff;
           });
@@ -2594,39 +2632,71 @@ class CityWorld {
     const plantCost = CONFIG.TOOLS[plantId]?.cost || 220;
     if (this.money < plantCost + 60) return;
 
-    // Find an empty land tile adjacent to a road (preferring the starter City Hall utility block or tucked corners so we never block an open 9x9 superblock site)
     const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     const queuedCoords = new Set((this.aiBuildQueue || []).map(s => `${s.x},${s.y}`));
-    let bestSite = null;
-    let bestScore = -Infinity;
+    const findSiteForPlant = (pId) => {
+      const fp = CONFIG.TOOLS[pId]?.size || 1;
+      let candidate = null;
+      let topScore = -Infinity;
 
-    for (let y = 4; y < this.size - 4; y++) {
-      for (let x = 4; x < this.size - 4; x++) {
-        if (queuedCoords.has(`${x},${y}`)) continue;
-        const t = this.getTile(x, y);
-        if (!t || t.building || t.terrain === 'river' || t.terrain === 'lake') continue;
-        const adjRoad = dirs.some(([dx, dy]) => this.isRoadSurface(this.getTile(x + dx, y + dy)));
-        if (!adjRoad) continue;
+      for (let y = 4; y <= this.size - 4 - fp; y++) {
+        for (let x = 4; x <= this.size - 4 - fp; x++) {
+          let clear = true;
+          let wateredAny = false;
+          let poweredAny = false;
+          let adjRoad = false;
+          let adjBuildings = 0;
 
-        let score = 0;
-        if (t.watered) score += 50;
-        if (t.powered) score += 40;
-        // Strongly prefer placing standalone power plants inside the starter City Hall sector (x=16..28, y=20..28)
-        // or tightly adjacent to existing buildings so open 9x9 superblock sites remain unobstructed
-        if (x >= 16 && x <= 28 && y >= 20 && y <= 28) {
-          score += 120;
-        }
-        const adjBuildings = dirs.filter(([dx, dy]) => Boolean(this.getTile(x + dx, y + dy)?.building)).length;
-        score += adjBuildings * 25;
+          for (let dy = 0; dy < fp && clear; dy++) {
+            for (let dx = 0; dx < fp && clear; dx++) {
+              if (queuedCoords.has(`${x + dx},${y + dy}`)) { clear = false; break; }
+              const sub = this.getTile(x + dx, y + dy);
+              if (!sub || sub.building || sub.terrain === 'river' || sub.terrain === 'lake') {
+                clear = false;
+                break;
+              }
+              if (sub.watered) wateredAny = true;
+              if (sub.powered) poweredAny = true;
+              for (const [rdx, rdy] of dirs) {
+                const nx = x + dx + rdx;
+                const ny = y + dy + rdy;
+                if (nx >= x && nx < x + fp && ny >= y && ny < y + fp) continue;
+                const nt = this.getTile(nx, ny);
+                if (this.isRoadSurface(nt)) adjRoad = true;
+                if (nt?.building) adjBuildings++;
+              }
+            }
+          }
 
-        const distCenter = Math.abs(x - 22) + Math.abs(y - 24);
-        score -= distCenter * 1.2;
+          if (!clear || !adjRoad) continue;
 
-        if (score > bestScore) {
-          bestScore = score;
-          bestSite = { x, y };
+          let score = 0;
+          if (wateredAny) score += 50;
+          if (poweredAny) score += 40;
+          if (x >= 16 && x <= 28 && y >= 20 && y <= 28) {
+            score += 120;
+          }
+          score += Math.min(4, adjBuildings) * 25;
+          const distCenter = Math.abs(x - 22) + Math.abs(y - 24);
+          score -= distCenter * 1.2;
+
+          if (score > topScore) {
+            topScore = score;
+            candidate = { x, y };
+          }
         }
       }
+      return candidate;
+    };
+
+    let bestSite = findSiteForPlant(plantId);
+    if (!bestSite && plantId === 'nuclear_plant') {
+      plantId = 'solar_plant';
+      bestSite = findSiteForPlant(plantId);
+    }
+    if (!bestSite && (plantId === 'solar_plant' || plantId === 'coal_plant')) {
+      plantId = 'wind_plant';
+      bestSite = findSiteForPlant(plantId);
     }
 
     if (bestSite) {
@@ -2812,16 +2882,16 @@ class CityWorld {
     queueCornerPod(cornerCenters[0]);
     queueCornerPod(cornerCenters[1]);
 
-    // 4th Position Outer-Edge Slot 1 (Top midpoint) & Slot 4 (Right midpoint): Police Station & Fire Station
-    this.aiBuildQueue.push({ x: bx + 4, y: by + 1, toolId: 'police', wirePower: true, wireWater: true });
+    // 4th Position Outer-Edge Slot 1 (Top midpoint) & Slot 4 (Right midpoint): Hospital & Fire Station (1x1)
+    this.aiBuildQueue.push({ x: bx + 4, y: by + 1, toolId: 'hospital', wirePower: true, wireWater: true });
     this.aiBuildQueue.push({ x: bx + 7, y: by + 4, toolId: 'fire', wirePower: true, wireWater: true });
 
     // Bottom-Left & Bottom-Right 3x3s
     queueCornerPod(cornerCenters[2]);
     queueCornerPod(cornerCenters[3]);
 
-    // 4th Position Outer-Edge Slot 2 (Bottom midpoint, directly across from Top Police) & Slot 3 (Left midpoint, across from Fire)
-    this.aiBuildQueue.push({ x: bx + 4, y: by + 7, toolId: 'police', wirePower: true, wireWater: true });
+    // 4th Position Outer-Edge Slot 2 (Bottom midpoint) & Slot 3 (Left midpoint): Park & Bus Station (1x1)
+    this.aiBuildQueue.push({ x: bx + 4, y: by + 7, toolId: 'park', wirePower: true, wireWater: true });
     this.aiBuildQueue.push({ x: bx + 1, y: by + 4, toolId: 'bus_station', wirePower: true, wireWater: true });
 
     // 5. Queue the 9-Spot Inner Cross in the middle of the 7x7 enclosure:
@@ -2956,14 +3026,16 @@ class CityWorld {
       }
     }
 
-    // 2. Fill the 2x6 interior (12 tiles = 2x2 School + 2x2 University + four 1x1 slots for Hospitals & Power/Park)
-    const extraSlotTool = mayorIsGood ? 'solar_plant' : 'coal_plant';
+    // 2. Fill the 2x6 interior (12 tiles = two 2x2 civic/edu hubs + four 1x1 slots for Hospitals, Wind & Parks)
+    const includePoliceHub = ((this.aiCivicBoxesBuilt || 0) % 2 === 1);
+    const second2x2Tool = includePoliceHub ? 'police' : 'university';
+    const extraSlotTool = 'wind_plant';
     const fourthSlotTool = mayorIsGood ? 'hospital' : 'park';
 
     if (horizontal) {
       // Interior is dx = 1..6, dy = 1..2
       this.aiBuildQueue.push({ x: ax + 1, y: ay + 1, toolId: 'school', wirePower: true, wireWater: true });
-      this.aiBuildQueue.push({ x: ax + 3, y: ay + 1, toolId: 'university', wirePower: true, wireWater: true });
+      this.aiBuildQueue.push({ x: ax + 3, y: ay + 1, toolId: second2x2Tool, wirePower: true, wireWater: true });
       this.aiBuildQueue.push({ x: ax + 5, y: ay + 1, toolId: 'hospital', wirePower: true, wireWater: true });
       this.aiBuildQueue.push({ x: ax + 6, y: ay + 1, toolId: fourthSlotTool, wirePower: true, wireWater: true });
       this.aiBuildQueue.push({ x: ax + 5, y: ay + 2, toolId: extraSlotTool, wirePower: true, wireWater: true });
@@ -2971,7 +3043,7 @@ class CityWorld {
     } else {
       // Interior is dx = 1..2, dy = 1..6
       this.aiBuildQueue.push({ x: ax + 1, y: ay + 1, toolId: 'school', wirePower: true, wireWater: true });
-      this.aiBuildQueue.push({ x: ax + 1, y: ay + 3, toolId: 'university', wirePower: true, wireWater: true });
+      this.aiBuildQueue.push({ x: ax + 1, y: ay + 3, toolId: second2x2Tool, wirePower: true, wireWater: true });
       this.aiBuildQueue.push({ x: ax + 1, y: ay + 5, toolId: 'hospital', wirePower: true, wireWater: true });
       this.aiBuildQueue.push({ x: ax + 2, y: ay + 5, toolId: fourthSlotTool, wirePower: true, wireWater: true });
       this.aiBuildQueue.push({ x: ax + 1, y: ay + 6, toolId: extraSlotTool, wirePower: true, wireWater: true });
@@ -3199,10 +3271,16 @@ class CityWorld {
     });
     const adjScrubber = dirs.some(([dx, dy]) => this.getTile(pick.x + dx, pick.y + dy)?.building?.id === 'scrubber');
 
+    const canFit2x2AtPick =
+      [0, 1].every(dy => [0, 1].every(dx => {
+        const sub = this.getTile(pick.x + dx, pick.y + dy);
+        return sub && !sub.building && sub.terrain !== 'river' && sub.terrain !== 'lake';
+      }));
+
     let toolToPlace = 'zone_comm';
     if (adjIndOrCoal && !adjScrubber && this.money >= 320) {
       toolToPlace = 'scrubber';
-    } else if (!hasStarterPolice && this.money >= 350) {
+    } else if (!hasStarterPolice && canFit2x2AtPick && this.money >= 350) {
       toolToPlace = 'police';
     } else if (!hasStarterFire && this.money >= 320) {
       toolToPlace = 'fire';
@@ -5206,13 +5284,14 @@ class CityWorld {
     this.placeTool(cx + 1, cy - 1, 'zone_comm', true); // Commercial shop
     this.placeTool(cx + 2, cy - 1, 'fire', true);      // 1x1 Fire & Rescue
     this.placeTool(cx + 3, cy - 1, 'hospital', true);  // 1x1 Hospital
-    this.placeTool(cx - 4, cy - 1, 'police', true);    // 1x1 Police Station
+    // 2x2 Police Station at (cx - 5, cy - 2) -> spans x = cx-5..cx-4 (17..18), y = cy-2..cy-1 (22..23)
+    this.placeTool(cx - 5, cy - 2, 'police', true);
     // 2x2 Public School at (cx + 4, cy - 2) -> spans x = cx+4..cx+5 (26..27), y = cy-2..cy-1 (22..23)
     this.placeTool(cx + 4, cy - 2, 'school', true);
     // 2x2 State University moved right to (cx + 6, cy - 2) -> spans x = cx+6..cx+7 (28..29), y = cy-2..cy-1 (22..23)
     this.placeTool(cx + 6, cy - 2, 'university', true);
-    // Bus Station on Main Street at (cx - 5, cy - 1)
-    this.placeTool(cx - 5, cy - 1, 'bus_station', true);
+    // Bus Station on Main Street at (cx - 6, cy - 1)
+    this.placeTool(cx - 6, cy - 1, 'bus_station', true);
     // Water Pumping Station at (x30,y44) -> internal grid (gx = 29, gy = 12) (removed the one that was at (x34,y33) -> (33, 23))
     const showcasePumpTile = this.getTile(29, 12);
     if (showcasePumpTile && showcasePumpTile.terrain !== 'land') showcasePumpTile.terrain = 'land';
@@ -5233,15 +5312,15 @@ class CityWorld {
       }
     }
 
-    // Power Grid (Nuclear + Coal + Solar + Wind + Pylons + Underground Power Conduits under streets)
-    this.placeTool(10, 12, 'nuclear_plant', true);
-    this.placeTool(12, 12, 'coal_plant', true);
-    this.placeTool(11, 13, 'scrubber', true);
-    this.placeTool(14, 12, 'solar_plant', true);
-    this.placeTool(15, 12, 'wind_plant', true);
-    this.placeTool(16, 12, 'wind_plant', true);
-    for (let x = 10; x <= cx; x++) {
-      this.placeTool(x, 14, 'powerline_above', true);
+    // Power Grid (3x3 Nuclear at 11..13, 11..13 + 2x2 Coal at 15..16, 11..12 + 2x2 Solar at 17..18, 11..12 + Scrubber & Wind)
+    this.placeTool(11, 11, 'nuclear_plant', true);
+    this.placeTool(15, 11, 'coal_plant', true);
+    this.placeTool(17, 11, 'solar_plant', true);
+    this.placeTool(15, 13, 'scrubber', true);
+    this.placeTool(16, 13, 'wind_plant', true);
+    this.placeTool(17, 13, 'wind_plant', true);
+    for (let x = 11; x <= cx; x++) {
+      if (x !== 14) this.placeTool(x, 14, 'powerline_above', true);
       this.placeTool(x, 12, 'water_pipe', true);
     }
     for (let y = 12; y <= 36; y++) {

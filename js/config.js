@@ -210,8 +210,9 @@ const CONFIG = {
     railway_station: {
       id: 'railway_station',
       category: 'roads',
-      name: 'Railway Station',
+      name: 'Railway Station (2x2)',
       sideSign: 'RAIL STATION',
+      size: 2,
       cost: 220,
       upkeep: 14,
       powerUse: 12,
@@ -221,7 +222,7 @@ const CONFIG = {
       radius: 10,
       color: '#06b6d4',
       stroke: '#22d3ee',
-      desc: 'Entry and exit terminal for the Raised Rail system. Must be placed where roads and raised rail cross to allow passenger access and exit!'
+      desc: '2x2 entry and exit terminal for the Raised Rail system. Place over or right alongside where roads and raised rail cross!'
     },
 
     // POWER & ELECTRICAL
@@ -264,21 +265,23 @@ const CONFIG = {
     solar_plant: {
       id: 'solar_plant',
       category: 'power',
-      name: 'Solar Collector Array',
+      name: 'Solar Collector Array (2x2)',
       sideSign: 'SOLAR STATION',
+      size: 2,
       cost: 420,
       upkeep: 14,
       powerGen: 380,
       pollution: 0,
       color: '#fde047',
       stroke: '#38bdf8',
-      desc: 'High-efficiency photovoltaic glass array. Generates 380 MW of zero-pollution power.'
+      desc: '2x2 high-efficiency photovoltaic glass array. Generates 380 MW of zero-pollution power.'
     },
     coal_plant: {
       id: 'coal_plant',
       category: 'power',
-      name: 'Coal Power Station',
+      name: 'Coal Power Station (2x2)',
       sideSign: 'POWER STATION',
+      size: 2,
       cost: 550,
       upkeep: 28,
       powerGen: 950,
@@ -286,13 +289,14 @@ const CONFIG = {
       radius: 6,
       color: '#f97316',
       stroke: '#ea580c',
-      desc: 'Heavy generator with twin puffing smokestacks. Produces 950 MW at low cost, but emits heavy pollution.'
+      desc: '2x2 heavy generator with twin smokestacks. Produces 950 MW at low cost, but emits heavy pollution.'
     },
     nuclear_plant: {
       id: 'nuclear_plant',
       category: 'power',
-      name: 'Nuclear Power Plant',
+      name: 'Nuclear Power Plant (3x3)',
       sideSign: 'NUCLEAR PLANT',
+      size: 3,
       cost: 1400,
       upkeep: 65,
       powerGen: 2600,
@@ -300,15 +304,16 @@ const CONFIG = {
       radius: 4,
       color: '#22d3ee',
       stroke: '#a855f7',
-      desc: 'Reactor core with twin hyperbolic cooling towers and rising steam. Generates 2,600 MW with minimal pollution.'
+      desc: '3x3 reactor complex with hyperbolic cooling tower and containment dome. Generates 2,600 MW with minimal pollution.'
     },
 
     // CIVIC & EMERGENCY SERVICES
     police: {
       id: 'police',
       category: 'civic',
-      name: 'Police Station',
+      name: 'Police Station (2x2)',
       sideSign: 'POLICE DEPT',
+      size: 2,
       cost: 280,
       upkeep: 18,
       powerUse: 15,
@@ -316,7 +321,7 @@ const CONFIG = {
       radius: 9,
       color: '#3b82f6',
       stroke: '#60a5fa',
-      desc: 'Deploys patrol cruisers and suppresses crime in a 9-tile radius. Essential for high morale and commercial growth.'
+      desc: '2x2 precinct headquarters that deploys patrol cruisers and suppresses crime in a 9-tile radius.'
     },
     fire: {
       id: 'fire',

@@ -7,7 +7,9 @@ class StreetExplorationView {
     this.onEnterCityHall = onEnterCityHall;
 
     this.active = true;
-    this.daylightMode = false;
+    this.daylightMode = false; // Starts in Night mode; automatically switches every 10 minutes of real time
+    this.dayNightCycleMs = 10 * 60 * 1000;
+    this.dayNightStartTime = Date.now();
     this.time = 0;
 
     // Mayor's position in the 2D City Grid & Street Corridor
@@ -318,7 +320,10 @@ class StreetExplorationView {
       const bTile = this.world.getTile(bx, by);
 
       const crossTile1 = this.world.getTile(rx + fac.dx, ry + fac.dy);
-      const isCrossRoad = this.world.isRoadSurface(crossTile1);
+      const crossIsStation = Boolean(crossTile1?.building?.id === 'railway_station');
+      const isCrossRoad = crossIsStation
+        ? this.world.isRoadSurface(this.world.getTile(rx + fac.dx * 2, ry + fac.dy * 2))
+        : this.world.isRoadSurface(crossTile1);
 
       this.slots.push({
         slotIndex: s,
@@ -347,12 +352,13 @@ class StreetExplorationView {
       this.crosswalkSlots.push(0);
     }
 
-    // Pair consecutive slots belonging to the same multi-tile building (2x2 or 5x5) so it spans seamlessly
+    // Pair consecutive slots belonging to the same multi-tile building (2x2, 3x3, or 5x5) so it spans seamlessly
     for (let i = 0; i < this.slots.length - 1; i++) {
       const slot = this.slots[i];
       if (slot.isCrossStreet || slot.skipFacade) continue;
       const b = slot.building;
-      if (b && ((b.size && b.size > 1) || ['city_hall', 'school', 'university', 'stadium'].includes(b.id))) {
+      if (b && ((b.size && b.size > 1) || ['city_hall', 'school', 'university', 'railway_station', 'nuclear_plant', 'stadium', 'solar_plant', 'coal_plant', 'police'].includes(b.id))) {
+        const maxSpan = Math.max(2, b.size || 2);
         let span = 1;
         while (i + span < this.slots.length) {
           const nextSlot = this.slots[i + span];
@@ -368,7 +374,7 @@ class StreetExplorationView {
           nextSlot.skipFacade = true;
           nextSlot.masterSlot = slot;
           span++;
-          if (span >= 2) break; // Group in 2-block facade spans
+          if (span >= maxSpan) break;
         }
         if (span > 1) {
           slot.spanSlots = span;
@@ -475,7 +481,8 @@ class StreetExplorationView {
 
       if (this.indoorLocation === 'mayor_office') {
         if (this.indoorHoveredTarget === 'wall_map') {
-          this.openWallMapOptionModal();
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          if (this.onOpenCityMap) this.onOpenCityMap();
           return;
         }
         if (this.indoorHoveredTarget === 'news_console') {
@@ -724,23 +731,8 @@ class StreetExplorationView {
   }
 
   openWallMapOptionModal() {
-    const modal = document.getElementById('indoor-wall-map-modal');
-    const summaryEl = document.getElementById('indoor-wall-map-summary');
-    if (!modal || !summaryEl) return;
-    if (window.cyberAudio) window.cyberAudio.playClick();
-
-    this.world.recalculateTotals();
-    const waterPct = this.world.stats.waterCoverage ?? this.world.stats.wateredPct ?? 100;
-    const moralePct = this.world.stats.avgMorale ?? this.world.stats.morale ?? 85;
-    summaryEl.innerHTML = `
-      <div class="insp-row"><span>City Name:</span> <strong style="color:#7dd3fc;">${this.world.cityName}</strong></div>
-      <div class="insp-row"><span>Population:</span> <strong>${this.world.population.toLocaleString()} Citizens</strong></div>
-      <div class="insp-row"><span>City Treasury:</span> <strong style="color:#4ade80;">$${this.world.money.toLocaleString()}</strong></div>
-      <div class="insp-row"><span>Electrical Grid:</span> <strong style="color:#facc15;">${this.world.stats.powerGenerated} / ${this.world.stats.powerConsumed} MW</strong></div>
-      <div class="insp-row"><span>Piped Water Coverage:</span> <strong style="color:#38bdf8;">${waterPct}% 💧</strong></div>
-      <div class="insp-row"><span>Public Happiness:</span> <strong style="color:#e879f9;">${moralePct}%</strong></div>
-    `;
-    modal.classList.remove('hidden');
+    if (window.cyberAudio) window.cyberAudio.playUpgrade();
+    if (this.onOpenCityMap) this.onOpenCityMap();
   }
 
   openElectionDetailsModal(isOddYearPrompt = false, forceTab = null) {
@@ -2646,11 +2638,13 @@ class StreetExplorationView {
     let best = null;
     let bestDist = maxDist;
     for (const slot of this.slots) {
-      if (slot.skipFacade || !slot.building || this.world.isRoadSurface(slot.tile)) continue;
+      if (slot.skipFacade || slot.isCrossStreet || !slot.building) continue;
+      if (slot.building.category === 'zones' && slot.building.level === 0) continue;
+      const span = slot.spanSlots || 1;
       const anchorX = slot.doorWorldX ?? slot.facadeCenterX ?? slot.worldX;
-      const reach = slot.spanSlots === 2 ? Math.max(maxDist, 145) : maxDist;
+      const reach = span > 1 ? Math.max(maxDist, 85 + span * 35) : maxDist;
       const d = Math.abs(this.mayorX - anchorX);
-      if (d < reach && d < bestDist + (slot.spanSlots === 2 ? 60 : 0)) {
+      if (d < reach && d < bestDist + (span > 1 ? 60 : 0)) {
         bestDist = d;
         best = slot;
       }
@@ -3108,8 +3102,28 @@ class StreetExplorationView {
     }
   }
 
+  // Automatically toggles Night -> Day -> Night every 10 minutes of real time (starting in Night)
+  syncRealTimeDayNight() {
+    const elapsed = Math.max(0, Date.now() - (this.dayNightStartTime || Date.now()));
+    const phase = Math.floor(elapsed / (this.dayNightCycleMs || 600000)) % 2;
+    this.daylightMode = phase === 1;
+  }
+
+  // Returns the active _day sprite key when daylightMode is true (if loaded), otherwise the night key
+  getTimeOfDaySpriteKey(baseKey) {
+    if (this.daylightMode && baseKey) {
+      const dayKey = `${baseKey}_day`;
+      const dayImg = window.SPRITES?.buildings?.[dayKey];
+      if (dayImg && dayImg.complete && dayImg.naturalWidth > 0) {
+        return dayKey;
+      }
+    }
+    return baseKey;
+  }
+
   // ==================== MAIN RENDER PIPELINE ====================
   render() {
+    this.syncRealTimeDayNight();
     const ctx = this.ctx;
     const W = this.canvas.width;
     const H = this.canvas.height;
@@ -3156,7 +3170,7 @@ class StreetExplorationView {
     for (const slot of this.slots) {
       if (slot.skipFacade && !slot.isCrossStreet) continue;
       const slotCenter = slot.facadeCenterX ?? slot.worldX;
-      const halfSpan = slot.spanSlots === 2 ? this.slotWidth : this.slotWidth * 0.5;
+      const halfSpan = ((slot.spanSlots || 1) * this.slotWidth) * 0.5;
       if (slotCenter + halfSpan < renderBounds.rawMinX || slotCenter - halfSpan > renderBounds.rawMaxX) continue;
 
       if (slot.isCrossStreet) {
@@ -3166,14 +3180,21 @@ class StreetExplorationView {
       }
     }
 
-    // Layer 1.5: Sidewalk Props, AI Mayor NPC (when playing as Business Man), Player Character, and Foreground Vehicles
-    this.drawSidewalkPropsAndPedestrians(ctx, groundY);
+    // Layer 1.5: Citizens, AI NPCs, and Player Character (on the sidewalk layer behind the curb-edge lamps, benches & trash cans)
+    this.drawPedestrians(ctx, groundY);
     if (this.world.playerRole === 'businessman') {
       this.drawAIMayorNPC(ctx, groundY);
     } else if (this.world.playerRole === 'mayor') {
       this.drawAIBusinessmanNPC(ctx, groundY);
     }
-    this.drawColoringBookMayor(ctx, this.mayorX, groundY);
+    const crossingInFrontOfCurb = this.crossingStreet && this.crossProgress > 0.15 && this.crossProgress < 0.85;
+    if (!crossingInFrontOfCurb) {
+      this.drawColoringBookMayor(ctx, this.mayorX, groundY);
+    }
+    this.drawSidewalkProps(ctx, groundY);
+    if (crossingInFrontOfCurb) {
+      this.drawColoringBookMayor(ctx, this.mayorX, groundY);
+    }
     this.drawForegroundVehicles(ctx, groundY);
 
     ctx.restore();
@@ -3188,8 +3209,9 @@ class StreetExplorationView {
     ctx.fillStyle = '#061224';
     ctx.fillRect(0, 0, W, H);
 
-    // 1. Draw Full-Screen Mayor's Office Background PNG
-    const officeImg = window.SPRITES?.buildings?.['indoor_mayor_office'];
+    // 1. Draw Full-Screen Mayor's Office Background PNG (Night or _day)
+    const officeKey = this.getTimeOfDaySpriteKey('indoor_mayor_office');
+    const officeImg = window.SPRITES?.buildings?.[officeKey];
     if (officeImg && officeImg.complete && officeImg.naturalWidth > 0) {
       ctx.drawImage(officeImg, 0, 0, W, H);
     }
@@ -3221,7 +3243,7 @@ class StreetExplorationView {
     }
 
     // Floating callout pill below Left Wall Map
-    const mapLabel = mapActive ? '🗺 CLICK MAP OR PRESS [E]: CITY MAP OPTIONS' : '🗺 MAP OF THE CITY [Click]';
+    const mapLabel = mapActive ? '🗺 OPEN CITY MAP [Click / E]' : '🗺 MAP OF THE CITY [Click]';
     ctx.font = 'bold 11.5px "Segoe UI", sans-serif';
     const mapTagW = Math.max(175, Math.ceil(ctx.measureText(mapLabel).width) + 18);
     const mapTagX = mapX + Math.round((mapW - mapTagW) * 0.5);
@@ -3407,9 +3429,9 @@ class StreetExplorationView {
     ctx.fillStyle = '#061224';
     ctx.fillRect(0, 0, W, H);
 
-    // 1. Draw Full-Screen Business Home Background PNG based on Business Man's cash tier:
+    // 1. Draw Full-Screen Business Home Background PNG based on Business Man's cash tier (Night or _day):
     //    <= $500,000 -> Poor | $500,000.01 - $5,000,000 -> Mid | > $5,000,000 -> Rich
-    const homeSpriteKey = this.getBusinessHomeSpriteKey();
+    const homeSpriteKey = this.getTimeOfDaySpriteKey(this.getBusinessHomeSpriteKey());
     const homeImg = window.SPRITES?.buildings?.[homeSpriteKey];
     if (homeImg && homeImg.complete && homeImg.naturalWidth > 0) {
       ctx.drawImage(homeImg, 0, 0, W, H);
@@ -4093,11 +4115,19 @@ class StreetExplorationView {
       return;
     }
 
-    // Civic, Emergency & Education Sprites (City Hall, School, University = 2-block; Fire, Police = 1-block)
-    if (['city_hall', 'fire', 'police', 'school', 'university'].includes(b.id)) {
-      const img = window.SPRITES?.buildings[b.id];
+    // Civic, Emergency, Education, Transit, Power, Eco & Special Project Sprites
+    const directSpriteBuildings = [
+      'city_hall', 'fire', 'police', 'hospital',
+      'school', 'university',
+      'bus_station', 'railway_station',
+      'powerline_above', 'wind_plant', 'solar_plant', 'coal_plant', 'nuclear_plant',
+      'stadium', 'park', 'scrubber', 'water_pump'
+    ];
+    if (directSpriteBuildings.includes(b.id)) {
+      const resolvedKey = this.getTimeOfDaySpriteKey(b.id);
+      const img = window.SPRITES?.buildings[resolvedKey];
       if (img && img.complete && img.naturalWidth > 0) {
-        this.drawSpriteFacade(ctx, img, b.id, slot, cx, groundY);
+        this.drawSpriteFacade(ctx, img, resolvedKey, slot, cx, groundY);
         return;
       }
       if (b.id === 'city_hall') {
@@ -4111,26 +4141,36 @@ class StreetExplorationView {
     }
 
     if (b.category === 'zones' && b.level === 0) {
-      const img = window.SPRITES?.buildings['comm_0'];
+      const baseLotKey = window.SPRITES?.buildings['res_level0']?.naturalWidth > 0 ? 'res_level0' : 'comm_0';
+      const lotKey = this.getTimeOfDaySpriteKey(baseLotKey);
+      const img = window.SPRITES?.buildings[lotKey];
       if (img && img.complete && img.naturalWidth > 0) {
-        this.drawSpriteFacade(ctx, img, 'comm_0', slot, cx, groundY);
+        this.drawSpriteFacade(ctx, img, lotKey, slot, cx, groundY);
         return;
       }
       this.drawConstructionSiteFacade(ctx, slot, cx, groundY);
       return;
     }
 
-    // Commercial Growth Levels
+    // Zone Growth Levels (Residential L1-L4, Industrial L1-L4, Commercial L1-L4)
     let spriteKey = null;
-    if (b.category === 'zones' && b.zoneType === 'comm') {
-      const variants = ['comm_1_bakery', 'comm_1_grocery', 'comm_1_cafe'];
-      spriteKey = variants[Math.abs(slot.gridX + slot.gridY) % 3];
+    if (b.category === 'zones') {
+      const clampedLvl = Math.min(4, Math.max(1, b.level || 1));
+      if (b.zoneType === 'res') {
+        spriteKey = `res_level${clampedLvl}`;
+      } else if (b.zoneType === 'ind') {
+        spriteKey = `ind_level${clampedLvl}`;
+      } else if (b.zoneType === 'comm') {
+        const variants = ['comm_1_bakery', 'comm_1_grocery', 'comm_1_cafe'];
+        spriteKey = variants[Math.abs(slot.gridX + slot.gridY) % 3];
+      }
     }
 
-    const spriteImg = spriteKey ? window.SPRITES?.buildings[spriteKey] : null;
+    const resolvedZoneKey = spriteKey ? this.getTimeOfDaySpriteKey(spriteKey) : null;
+    const spriteImg = resolvedZoneKey ? window.SPRITES?.buildings[resolvedZoneKey] : null;
 
     if (spriteImg && spriteImg.complete && spriteImg.naturalWidth > 0) {
-      this.drawSpriteFacade(ctx, spriteImg, spriteKey, slot, cx, groundY);
+      this.drawSpriteFacade(ctx, spriteImg, resolvedZoneKey, slot, cx, groundY);
       return;
     }
 
@@ -4152,7 +4192,7 @@ class StreetExplorationView {
     };
 
     let heightMultiplier = 1.0;
-    if (isZone) {
+    if (isZone && !crop.noZoneMultiplier) {
       if (level === 2) heightMultiplier = 1.18;
       else if (level === 3) heightMultiplier = 1.36;
       else if (level >= 4) heightMultiplier = 1.56;
@@ -4172,9 +4212,29 @@ class StreetExplorationView {
       drawW = Math.round(drawH * aspect);
     }
 
+    // If a multi-block building is partially clipped by a corner/end of street, fit cleanly inside its visible span
+    if (crop.spanBlocks && crop.spanBlocks > 1) {
+      const actualSpan = slot.spanSlots || 1;
+      if (actualSpan < crop.spanBlocks) {
+        const maxSpanW = actualSpan * this.slotWidth - 8;
+        if (drawW > maxSpanW) {
+          const spanScale = maxSpanW / drawW;
+          drawW = Math.round(drawW * spanScale);
+          drawH = Math.round(drawH * spanScale);
+        }
+      }
+    }
+
+    // Anchor bottom of cropped building onto the sidewalk (just past the back edge of the sidewalk)
+    const yOff = crop.yOffset ?? 18;
+    const maxViewportH = Math.max(220, groundY + yOff - 14);
+    if (drawH > maxViewportH) {
+      const fitScale = maxViewportH / drawH;
+      drawH = Math.round(drawH * fitScale);
+      drawW = Math.round(drawW * fitScale);
+    }
+
     const left = Math.round(cx - drawW * 0.5);
-    // Anchor bottom of cropped building directly onto the back edge of the sidewalk
-    const yOff = crop.yOffset ?? 6;
     const top = Math.round(groundY + yOff - drawH);
 
     ctx.drawImage(
@@ -4194,9 +4254,9 @@ class StreetExplorationView {
     if (!crop.noDoor) {
       const doorW = 40;
       const doorH = 58;
-      const doorRatio = crop.doorRatio ?? 0.68;
+      const doorRatio = crop.doorRatio ?? 0.50;
       const doorX = Math.round(left + drawW * doorRatio - doorW * 0.5);
-      const doorY = groundY - doorH + 4;
+      const doorY = Math.round(groundY + Math.min(16, yOff) - doorH);
       slot.doorWorldX = doorX + doorW * 0.5;
       const doorLabel = this.getDoorPromptLabel(slot);
       this.drawInteractiveDoor(ctx, slot, doorX, doorY, doorW, doorH, doorLabel, true);
@@ -4574,7 +4634,7 @@ class StreetExplorationView {
 
   drawInteractiveDoor(ctx, slot, x, y, w, h, promptLabel, overlayOnly = false) {
     const doorCenterX = x + w * 0.5;
-    const isNear = Math.abs(this.mayorX - doorCenterX) < (slot.spanSlots === 2 ? 115 : 88);
+    const isNear = Math.abs(this.mayorX - doorCenterX) < ((slot.spanSlots || 1) > 1 ? 85 + (slot.spanSlots || 2) * 20 : 88);
     const isHovered = this.hoveredDoorSlot && this.hoveredDoorSlot.slotIndex === slot.slotIndex;
     const activeGlow = isNear || isHovered;
 
@@ -5023,50 +5083,117 @@ class StreetExplorationView {
     ctx.restore();
   }
 
-  drawSidewalkPropsAndPedestrians(ctx, groundY) {
+  drawSidewalkProps(ctx, groundY) {
     const bounds = this.getActiveRenderBounds(this.canvas.width || 1280);
     const minSlot = Math.max(this.minSlot ?? -12, Math.floor(bounds.minX / this.slotWidth));
     const maxSlot = Math.min(this.maxSlot ?? 12, Math.ceil(bounds.maxX / this.slotWidth));
+
+    const lampImg = window.SPRITES?.buildings?.[this.getTimeOfDaySpriteKey('street_lamp')];
+    const trashImg = window.SPRITES?.buildings?.[this.getTimeOfDaySpriteKey('street_trash_can')];
+    const benchImg = window.SPRITES?.buildings?.[this.getTimeOfDaySpriteKey('street_bench')];
+
+    // Anchor lamps, benches, and trash cans down near the edge of the curb (sidewalk meets curb at groundY + 54)
+    const curbBaseY = groundY + 52;
+
+    // Repeating 12-lamp pattern around each lamp:
+    // Every 6 lamps has 4 benches (2/3) + 2 trash cans (1/3) = 6 props total (equal to lamp count),
+    // mixing 2 benches, 1 bench, 1 can, 1 can + 1 bench, and none on left/right of the lamp.
+    const propPatterns = [
+      { left: 'bench', right: 'bench' },       // 2 benches
+      { left: 'trash_can', right: null },      // 1 can
+      { left: null, right: null },             // none
+      { left: 'bench', right: 'trash_can' },   // 1 bench + 1 can
+      { left: null, right: 'bench' },          // 1 bench
+      { left: null, right: null },             // none
+      { left: 'trash_can', right: 'bench' },   // 1 can + 1 bench
+      { left: 'bench', right: null },          // 1 bench
+      { left: null, right: null },             // none
+      { left: 'bench', right: 'bench' },       // 2 benches
+      { left: null, right: 'trash_can' },      // 1 can
+      { left: null, right: null }              // none
+    ];
+
+    const drawSideProp = (kind, px, baseY) => {
+      if (!kind) return;
+      if (kind === 'bench') {
+        if (benchImg && benchImg.complete && benchImg.naturalWidth > 0) {
+          const drawH = 26;
+          const drawW = Math.round(drawH * (benchImg.naturalWidth / benchImg.naturalHeight));
+          ctx.drawImage(benchImg, Math.round(px - drawW * 0.5), baseY - drawH + 2, drawW, drawH);
+        } else {
+          ctx.fillStyle = '#33588a';
+          ctx.strokeStyle = '#090d16';
+          ctx.lineWidth = 2;
+          ctx.fillRect(px - 24, baseY - 12, 48, 12);
+          ctx.strokeRect(px - 24, baseY - 12, 48, 12);
+        }
+      } else if (kind === 'trash_can') {
+        if (trashImg && trashImg.complete && trashImg.naturalWidth > 0) {
+          const drawH = 38;
+          const drawW = Math.round(drawH * (trashImg.naturalWidth / trashImg.naturalHeight));
+          ctx.drawImage(trashImg, Math.round(px - drawW * 0.5), baseY - drawH + 2, drawW, drawH);
+        } else {
+          ctx.fillStyle = '#33588a';
+          ctx.strokeStyle = '#090d16';
+          ctx.lineWidth = 2;
+          ctx.fillRect(px - 9, baseY - 26, 18, 26);
+          ctx.strokeRect(px - 9, baseY - 26, 18, 26);
+        }
+      }
+    };
 
     for (let s = minSlot; s <= maxSlot; s++) {
       if (this.crossStreets.includes(s)) continue;
       const lx = s * this.slotWidth - 95;
       if (lx < bounds.minX || lx > bounds.maxX) continue;
-      ctx.fillStyle = '#1e293b';
-      ctx.strokeStyle = '#090d16';
-      ctx.lineWidth = 2.5;
-      ctx.fillRect(lx - 3, groundY - 125, 6, 155);
-      ctx.strokeRect(lx - 3, groundY - 125, 6, 155);
 
-      ctx.fillStyle = '#e0f2fe';
-      ctx.fillRect(lx - 12, groundY - 130, 24, 7);
-      ctx.strokeRect(lx - 12, groundY - 130, 24, 7);
-
+      // Soft night light cone beneath the lamp head
       if (!this.daylightMode) {
-        const cone = ctx.createRadialGradient(lx, groundY - 125, 4, lx, groundY - 40, 85);
-        cone.addColorStop(0, 'rgba(186, 230, 253, 0.35)');
+        const coneTopY = curbBaseY - 156;
+        const cone = ctx.createRadialGradient(lx + 10, coneTopY, 4, lx + 10, curbBaseY - 24, 95);
+        cone.addColorStop(0, 'rgba(186, 230, 253, 0.34)');
         cone.addColorStop(1, 'rgba(56, 189, 248, 0)');
         ctx.fillStyle = cone;
         ctx.beginPath();
-        ctx.moveTo(lx - 12, groundY - 125);
-        ctx.lineTo(lx + 12, groundY - 125);
-        ctx.lineTo(lx + 55, groundY + 30);
-        ctx.lineTo(lx - 55, groundY + 30);
+        ctx.moveTo(lx + 2, coneTopY);
+        ctx.lineTo(lx + 18, coneTopY);
+        ctx.lineTo(lx + 62, curbBaseY + 6);
+        ctx.lineTo(lx - 42, curbBaseY + 6);
         ctx.closePath();
         ctx.fill();
       }
 
-      if (s % 2 === 0) {
-        ctx.fillStyle = '#33588a';
-        ctx.fillRect(lx + 16, groundY + 12, 48, 12);
-        ctx.strokeRect(lx + 16, groundY + 12, 48, 12);
+      // Draw Street Lamp PNG near the edge of the curb
+      if (lampImg && lampImg.complete && lampImg.naturalWidth > 0) {
+        const lampH = 175;
+        const lampW = Math.round(lampH * (lampImg.naturalWidth / lampImg.naturalHeight));
+        ctx.drawImage(lampImg, Math.round(lx - lampW * 0.35), curbBaseY - lampH + 2, lampW, lampH);
       } else {
-        ctx.fillStyle = '#33588a';
-        ctx.fillRect(lx + 18, groundY + 4, 18, 26);
-        ctx.strokeRect(lx + 18, groundY + 4, 18, 26);
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#090d16';
+        ctx.lineWidth = 2.5;
+        ctx.fillRect(lx - 3, curbBaseY - 155, 6, 155);
+        ctx.strokeRect(lx - 3, curbBaseY - 155, 6, 155);
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillRect(lx - 12, curbBaseY - 160, 24, 7);
+        ctx.strokeRect(lx - 12, curbBaseY - 160, 24, 7);
+      }
+
+      // Place benches and trash cans to the left or right of the lamp near the curb edge
+      const pattern = propPatterns[((s % propPatterns.length) + propPatterns.length) % propPatterns.length];
+      if (pattern.left) {
+        const leftOffset = pattern.left === 'bench' ? -44 : -26;
+        drawSideProp(pattern.left, lx + leftOffset, curbBaseY);
+      }
+      if (pattern.right) {
+        const rightOffset = pattern.right === 'bench' ? 44 : 26;
+        drawSideProp(pattern.right, lx + rightOffset, curbBaseY);
       }
     }
+  }
 
+  drawPedestrians(ctx, groundY) {
+    const bounds = this.getActiveRenderBounds(this.canvas.width || 1280);
     const girlCycle = ['Girl1a', 'Girl2', 'Girl3', 'Girl4', 'Girl1b', 'Girl2', 'Girl3', 'Girl4'];
     for (const p of this.pedestrians) {
       if (p.x < bounds.minX || p.x > bounds.maxX) continue;
