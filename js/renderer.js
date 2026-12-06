@@ -27,6 +27,8 @@ class IsoRenderer {
     this.activeOverlay = 'none';
     this.activeTool = null;
     this.dragPath = []; // Tiles being dragged for road/zone placement
+    this.policeRouteDraft = null; // { station, anchor, waypoints, previewRoute, hoverSegment }
+    this.policePlotMode = false;
     this.time = 0;
 
     this.resize();
@@ -299,6 +301,11 @@ class IsoRenderer {
     this.drawTrains(ctx);
     this.drawParticles(ctx);
 
+    // 6.5 Render Police Chief Tactical Overlays (2-Year Suppression Circles, Patrols, Investigations & Pending Cases)
+    if (this.world.playerRole === 'police') {
+      this.drawPoliceOperationsOverlay(ctx);
+    }
+
     // 7. Render Hover Tool Preview, Radius Circle, and Drag Placement Preview
     this.drawToolPreview(ctx, halfW, halfH);
 
@@ -421,8 +428,8 @@ class IsoRenderer {
       ctx.stroke();
     }
 
-    // Active Data Overlay Heatmap (also active on 'none' for Business Man so 'For Sale' highlights render)
-    if (this.activeOverlay !== 'none' || this.world.playerRole === 'businessman') {
+    // Active Data Overlay Heatmap (also active on 'none' for Business Man & Police Chief)
+    if (this.activeOverlay !== 'none' || this.world.playerRole === 'businessman' || this.world.playerRole === 'police') {
       const ovColor = this.getOverlayTileColor(tile, this.activeOverlay);
       if (ovColor) {
         this.drawDiamond(ctx, cx, cy, hw - 1, hh - 0.5);
@@ -531,6 +538,39 @@ class IsoRenderer {
           : 'rgba(74, 222, 128, 0.56)';
       }
       return null;
+    }
+
+    // Police Chief Tactical Overlays (mirrors the actual Crime Map + Patrol Coverage & Investigations lenses)
+    if (this.world.playerRole === 'police') {
+      const ov = overlay === 'none' ? 'crime' : overlay;
+      if (ov === 'patrols') {
+        const pInfo = this.world.policeTilePatrol?.[`${tile.x},${tile.y}`];
+        if (pInfo && pInfo.daysLeft > 0) {
+          if (pInfo.daysLeft >= 4) return `rgba(56, 189, 248, ${(0.22 + 0.34 * (pInfo.effectiveness || 1)).toFixed(2)})`;
+          return 'rgba(251, 191, 36, 0.42)'; // Expiring within 3 days!
+        }
+        if (tile.building && (this.world.isRoadSurface(tile) || tile.building.category === 'zones')) {
+          return 'rgba(244, 63, 94, 0.30)';
+        }
+        return null;
+      }
+      if (ov === 'investigations') {
+        if (tile.building && tile.building.exposedCorruptByPolice) {
+          return 'rgba(192, 132, 252, 0.65)';
+        }
+        const inSup = (this.world.policeSuppressionZones || []).some(sz =>
+          sz.daysRemaining > 0 && Math.hypot(tile.x - sz.x, tile.y - sz.y) <= (sz.radius || 10)
+        );
+        if (inSup) return 'rgba(52, 211, 153, 0.24)';
+        if (tile.crime > 25) return `rgba(244, 63, 94, ${Math.min(0.55, tile.crime / 110)})`;
+        return null;
+      }
+      // Default 'crime' lens: mirrors the exact live Crime Map + highlights exposed corrupt buildings
+      if (tile.building && tile.building.exposedCorruptByPolice) {
+        return 'rgba(192, 132, 252, 0.55)';
+      }
+      if (tile.crime <= 5) return 'rgba(59, 130, 246, 0.14)';
+      return `rgba(244, 63, 94, ${Math.min(0.75, tile.crime / 95)})`;
     }
 
     switch (overlay) {
@@ -1605,6 +1645,372 @@ class IsoRenderer {
         ctx.fill();
         break;
       }
+    }
+  }
+
+  drawPoliceOperationsOverlay(ctx) {
+    const pulse = 0.5 + 0.5 * Math.sin(this.time * 5);
+    const sirenRed = Math.floor(this.time * 9) % 2 === 0;
+    const tileW = this.tileW;
+    const tileH = this.tileH;
+    const cfg = CONFIG.POLICE_CHIEF || {};
+
+    // 1. Draw 2-Year Repeat Offender Crime-Reduction Circles (-20% Crime, Radius 10)
+    for (const sz of (this.world.policeSuppressionZones || [])) {
+      if ((sz.daysRemaining || 0) <= 0) continue;
+      const iso = this.gridToIso(sz.x, sz.y);
+      const r = sz.radius || 10;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.10)';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.ellipse(iso.x, iso.y, r * tileW * 0.72, r * tileH * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const monthsLeft = Math.max(1, Math.ceil((sz.daysRemaining || 0) / 30));
+      const label = `⚖ -20% CRIME (${monthsLeft}mo)`;
+      ctx.font = 'bold 9.5px monospace';
+      const tw = Math.max(102, Math.ceil(ctx.measureText(label).width) + 10);
+      ctx.fillStyle = 'rgba(6, 28, 24, 0.92)';
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 1.4;
+      ctx.fillRect(iso.x - tw * 0.5, iso.y - 26, tw, 15);
+      ctx.strokeRect(iso.x - tw * 0.5, iso.y - 26, tw, 15);
+      ctx.fillStyle = '#6ee7b7';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, iso.x, iso.y - 15);
+      ctx.restore();
+    }
+
+    // 1.5 Draw Temporary Crime Heat Zones (Bribe Blowback or Blown Stage 3 Stings)
+    for (const hz of (this.world.policeCrimeHeatZones || [])) {
+      if ((hz.daysRemaining || 0) <= 0) continue;
+      const iso = this.gridToIso(hz.x, hz.y);
+      const r = hz.radius || 6;
+      ctx.save();
+      ctx.strokeStyle = `rgba(244, 63, 94, ${(0.45 + pulse * 0.35).toFixed(2)})`;
+      ctx.fillStyle = 'rgba(244, 63, 94, 0.08)';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.ellipse(iso.x, iso.y, r * tileW * 0.72, r * tileH * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // 2. Draw Active Patrol Beat Loops (Moving Cruisers + Moving Pins) & Detective Posts
+    const sweepRad = cfg.patrolSweepRadius ?? 3;
+    for (const a of (this.world.policeAssignments || [])) {
+      const isInv = a.type === 'investigate';
+
+      if (!isInv && a.mode === 'beat_loop' && Array.isArray(a.routeTiles) && a.routeTiles.length >= 2) {
+        // Draw closed road beat polyline
+        ctx.save();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (let i = 0; i < a.routeTiles.length; i++) {
+          const ptIso = this.gridToIso(a.routeTiles[i].x, a.routeTiles[i].y);
+          if (i === 0) ctx.moveTo(ptIso.x, ptIso.y);
+          else ctx.lineTo(ptIso.x, ptIso.y);
+        }
+        ctx.stroke();
+
+        // Draw numbered waypoint dots along the beat
+        (a.waypoints || []).forEach((wp, wIdx) => {
+          const wIso = this.gridToIso(wp.x, wp.y);
+          ctx.fillStyle = '#082f49';
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(wIso.x, wIso.y, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#e0f2fe';
+          ctx.font = 'bold 8.5px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(`${wIdx + 1}`, wIso.x, wIso.y + 3);
+        });
+
+        // Draw each moving cruiser + moving sweep ring + moving pin!
+        const cruisers = Array.isArray(a.cruisers) && a.cruisers.length > 0
+          ? a.cruisers
+          : [{ posX: a.x, posY: a.y, trail: [] }];
+
+        cruisers.forEach((cr, cIdx) => {
+          const cIso = this.gridToIso(cr.posX, cr.posY);
+          const curTileX = Math.round(cr.posX);
+          const curTileY = Math.round(cr.posY);
+          const effPct = Math.round((this.world.getPoliceDistanceEffectiveness(curTileX, curTileY).effectiveness || 1) * 100);
+
+          // Glowing cruiser trail
+          if (Array.isArray(cr.trail) && cr.trail.length > 1) {
+            ctx.strokeStyle = 'rgba(0, 245, 212, 0.55)';
+            ctx.lineWidth = 4.2;
+            ctx.beginPath();
+            ctx.moveTo(cIso.x, cIso.y);
+            for (const tp of cr.trail) {
+              const tIso = this.gridToIso(tp.x, tp.y);
+              ctx.lineTo(tIso.x, tIso.y);
+            }
+            ctx.stroke();
+          }
+
+          // Moving sweep radius aura (radius 3) around cruiser
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.82)';
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.13)';
+          ctx.lineWidth = 1.7;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.ellipse(cIso.x, cIso.y, sweepRad * tileW * 0.72, sweepRad * tileH * 0.72, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Cruiser body + flashing red/blue lightbar
+          ctx.fillStyle = '#0f172a';
+          ctx.strokeStyle = '#e0f2fe';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.ellipse(cIso.x, cIso.y - 2, 7.5, 4.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.shadowColor = sirenRed ? '#ef4444' : '#38bdf8';
+          ctx.shadowBlur = 10;
+          ctx.fillStyle = sirenRed ? '#ef4444' : '#38bdf8';
+          ctx.beginPath();
+          ctx.arc(cIso.x - 2.4, cIso.y - 4, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = sirenRed ? '#38bdf8' : '#ef4444';
+          ctx.beginPath();
+          ctx.arc(cIso.x + 2.4, cIso.y - 4, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.shadowBlur = 0;
+
+          // Moving floating tactical pin tethered to the cruiser
+          const carTag = cruisers.length > 1 ? `${a.name || 'BEAT'} #${cIdx + 1}` : (a.name || 'BEAT');
+          const tag = `🛡 ${carTag} (${effPct}%)`;
+          ctx.font = 'bold 9px monospace';
+          const tw = Math.max(88, Math.ceil(ctx.measureText(tag).width) + 10);
+          const py = cIso.y - 30;
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(cIso.x, cIso.y - 6);
+          ctx.lineTo(cIso.x, py + 15);
+          ctx.stroke();
+
+          ctx.fillStyle = 'rgba(8, 24, 46, 0.94)';
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(cIso.x - tw * 0.5, py, tw, 15);
+          ctx.strokeRect(cIso.x - tw * 0.5, py, tw, 15);
+          ctx.fillStyle = '#bae6fd';
+          ctx.textAlign = 'center';
+          ctx.fillText(tag, cIso.x, py + 10.5);
+        });
+
+        ctx.restore();
+        continue;
+      }
+
+      // Detective Investigation Post (or legacy static patrol)
+      const iso = this.gridToIso(a.x, a.y);
+      const effPct = Math.round((this.world.getPoliceDistanceEffectiveness(a.x, a.y).effectiveness || 1) * 100);
+      const baseRad = isInv ? (cfg.investigationRadius ?? 6) : Math.min(9, (cfg.patrolRadius ?? 6) + Math.max(0, (a.officers || 1) - 1));
+      const linkedCase = isInv ? (this.world.policePendingCases || []).find(c => c.assignmentId === a.id) : null;
+
+      ctx.save();
+      ctx.strokeStyle = isInv ? 'rgba(192, 132, 252, 0.85)' : 'rgba(56, 189, 248, 0.82)';
+      ctx.fillStyle = isInv ? 'rgba(168, 85, 247, 0.08)' : 'rgba(56, 189, 248, 0.08)';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.ellipse(iso.x, iso.y, baseRad * tileW * 0.72, baseRad * tileH * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const countTag = (a.officers || 1) > 1 ? `×${a.officers} ` : '';
+      let progVal = Math.min(99, Math.round(a.progress || 0));
+      let tag = isInv
+        ? `🔍 ${countTag}SCOUT ${progVal}% (${effPct}%)`
+        : `🛡 ${countTag}PATROL (${effPct}%)`;
+      if (linkedCase) {
+        if (linkedCase.status === 'field_work') {
+          progVal = Math.min(99, Math.round(linkedCase.fieldProgress || 0));
+          tag = `🔍 ${countTag}TAB ${(linkedCase.maxUnlockedStage || 1) + 1} WORK ${progVal}%`;
+        } else {
+          progVal = 100;
+          tag = linkedCase.maxUnlockedStage >= 4
+            ? `⚖ VERDICT READY (TAB 4)`
+            : `📋 REPORT READY (TAB ${linkedCase.maxUnlockedStage})`;
+        }
+      }
+
+      ctx.font = 'bold 9.5px monospace';
+      const tw = Math.max(106, Math.ceil(ctx.measureText(tag).width) + 12);
+      const py = iso.y - 44;
+
+      ctx.fillStyle = isInv ? 'rgba(30, 12, 48, 0.94)' : 'rgba(8, 24, 46, 0.94)';
+      ctx.strokeStyle = linkedCase && linkedCase.status === 'awaiting_chief' ? '#fde047' : (isInv ? '#c084fc' : '#38bdf8');
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(iso.x - tw * 0.5, py, tw, isInv ? 20 : 16);
+      ctx.strokeRect(iso.x - tw * 0.5, py, tw, isInv ? 20 : 16);
+
+      ctx.fillStyle = linkedCase && linkedCase.status === 'awaiting_chief' ? '#fef08a' : (isInv ? '#e9d5ff' : '#bae6fd');
+      ctx.textAlign = 'center';
+      ctx.fillText(tag, iso.x, py + 11.5);
+
+      if (isInv) {
+        const pct = Math.max(0, Math.min(1, progVal / 100));
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+        ctx.fillRect(iso.x - tw * 0.5 + 4, py + 15, tw - 8, 3);
+        ctx.fillStyle = linkedCase && linkedCase.status === 'awaiting_chief' ? '#fde047' : '#c084fc';
+        ctx.fillRect(iso.x - tw * 0.5 + 4, py + 15, Math.round((tw - 8) * pct), 3);
+      }
+      ctx.restore();
+    }
+
+    // 3. Draw Interactive Station-to-Station Patrol Beat Builder Preview
+    if (this.policePlotMode) {
+      const stations = this.world.getPoliceStationsList();
+      const draft = this.policeRouteDraft;
+
+      if (!draft || !draft.station) {
+        // Highlight every Police Station so the Chief knows where to click first!
+        for (const st of stations) {
+          const sIso = this.gridToIso(st.cx, st.cy);
+          const py = sIso.y - 68 - pulse * 5;
+          ctx.save();
+          ctx.shadowColor = '#38bdf8';
+          ctx.shadowBlur = 10 + pulse * 6;
+          const tag = '🚓 CLICK STATION TO START BEAT';
+          ctx.font = 'bold 9.5px monospace';
+          const tw = Math.ceil(ctx.measureText(tag).width) + 14;
+          ctx.fillStyle = 'rgba(8, 28, 52, 0.96)';
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.fillRect(sIso.x - tw * 0.5, py, tw, 17);
+          ctx.strokeRect(sIso.x - tw * 0.5, py, tw, 17);
+          ctx.fillStyle = '#e0f2fe';
+          ctx.textAlign = 'center';
+          ctx.fillText(tag, sIso.x, py + 12);
+          ctx.restore();
+        }
+      } else {
+        // Draw locked-in road path so far
+        ctx.save();
+        if (Array.isArray(draft.previewRoute) && draft.previewRoute.length >= 2) {
+          ctx.strokeStyle = '#00f5d4';
+          ctx.lineWidth = 4;
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          for (let i = 0; i < draft.previewRoute.length; i++) {
+            const pIso = this.gridToIso(draft.previewRoute[i].x, draft.previewRoute[i].y);
+            if (i === 0) ctx.moveTo(pIso.x, pIso.y);
+            else ctx.lineTo(pIso.x, pIso.y);
+          }
+          ctx.stroke();
+        }
+
+        // Draw dashed live preview segment toward hovered road tile (or back to station)
+        if (Array.isArray(draft.hoverSegment) && draft.hoverSegment.length >= 2) {
+          ctx.strokeStyle = draft.hoveringReturnStation ? '#4ade80' : '#fde047';
+          ctx.lineWidth = 3.2;
+          ctx.setLineDash([7, 5]);
+          ctx.beginPath();
+          for (let i = 0; i < draft.hoverSegment.length; i++) {
+            const pIso = this.gridToIso(draft.hoverSegment[i].x, draft.hoverSegment[i].y);
+            if (i === 0) ctx.moveTo(pIso.x, pIso.y);
+            else ctx.lineTo(pIso.x, pIso.y);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Draw anchor & numbered draft waypoints
+        if (draft.anchor) {
+          const aIso = this.gridToIso(draft.anchor.x, draft.anchor.y);
+          ctx.fillStyle = '#0ea5e9';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(aIso.x, aIso.y, 7.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        (draft.waypoints || []).forEach((wp, idx) => {
+          const wIso = this.gridToIso(wp.x, wp.y);
+          ctx.fillStyle = '#0f172a';
+          ctx.strokeStyle = '#00f5d4';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(wIso.x, wIso.y, 8.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 9.5px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(`${idx + 1}`, wIso.x, wIso.y + 3.2);
+        });
+
+        // Beacon over starting station to return & close the loop
+        if ((draft.waypoints || []).length > 0) {
+          const sIso = this.gridToIso(draft.station.cx, draft.station.cy);
+          const py = sIso.y - 72 - pulse * 5;
+          ctx.shadowColor = '#4ade80';
+          ctx.shadowBlur = 12 + pulse * 6;
+          const tag = '✓ CLICK THIS STATION TO CLOSE LOOP';
+          ctx.font = 'bold 9.5px monospace';
+          const tw = Math.ceil(ctx.measureText(tag).width) + 14;
+          ctx.fillStyle = 'rgba(6, 36, 24, 0.96)';
+          ctx.strokeStyle = '#4ade80';
+          ctx.lineWidth = 2;
+          ctx.fillRect(sIso.x - tw * 0.5, py, tw, 17);
+          ctx.strokeRect(sIso.x - tw * 0.5, py, tw, 17);
+          ctx.fillStyle = '#86efac';
+          ctx.textAlign = 'center';
+          ctx.fillText(tag, sIso.x, py + 12);
+        }
+        ctx.restore();
+      }
+    }
+
+    // 4. Draw Pulsing Case Report Beacons (only when Detective is awaiting Chief's Tab 1-4 order!)
+    for (const c of (this.world.policePendingCases || [])) {
+      if (c.status !== 'awaiting_chief') continue;
+      const iso = this.gridToIso(c.x, c.y);
+      const py = iso.y - 68 - pulse * 5;
+      const stg = c.maxUnlockedStage || 1;
+      const isVerdict = stg >= 4;
+      ctx.save();
+      ctx.shadowColor = isVerdict ? '#4ade80' : '#facc15';
+      ctx.shadowBlur = 10 + pulse * 8;
+      ctx.fillStyle = isVerdict ? 'rgba(6, 34, 24, 0.96)' : 'rgba(42, 20, 6, 0.96)';
+      ctx.strokeStyle = isVerdict ? '#4ade80' : '#fde047';
+      ctx.lineWidth = 2;
+      const tag = isVerdict
+        ? '⚖ TAB 4 VERDICT READY!'
+        : (stg === 3 ? '📋 TAB 3 FINAL STRATEGY!' : `📋 TAB ${stg} CLUE READY!`);
+      ctx.font = 'bold 10px monospace';
+      const tw = Math.max(126, Math.ceil(ctx.measureText(tag).width) + 12);
+      ctx.fillRect(iso.x - tw * 0.5, py, tw, 17);
+      ctx.strokeRect(iso.x - tw * 0.5, py, tw, 17);
+      ctx.fillStyle = isVerdict ? '#86efac' : '#fef08a';
+      ctx.textAlign = 'center';
+      ctx.fillText(tag, iso.x, py + 12);
+      ctx.restore();
     }
   }
 

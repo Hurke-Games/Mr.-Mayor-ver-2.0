@@ -7,7 +7,8 @@ class StreetExplorationView {
     this.onEnterCityHall = onEnterCityHall;
 
     this.active = true;
-    this.daylightMode = false; // Starts in Night mode; automatically switches every 10 minutes of real time
+    this.lightingMode = 'night'; // 'night' (default) | 'day' | 'cycle' (10-minute real-time cycle)
+    this.daylightMode = false;
     this.dayNightCycleMs = 10 * 60 * 1000;
     this.dayNightStartTime = Date.now();
     this.time = 0;
@@ -171,6 +172,63 @@ class StreetExplorationView {
   syncFromHomeResidence() {
     const home = this.world.findHomeResidence();
     this.syncOutsideTile(home.x, home.y);
+  }
+
+  // Spawn Police Chief on the street directly outside the Police Station closest to City Hall
+  syncFromPoliceHQ() {
+    const hq = this.world.findPoliceChiefHQ();
+    const ox = hq.originX ?? hq.x;
+    const oy = hq.originY ?? hq.y;
+    const sz = hq.size || 2;
+
+    const candidates = [
+      { rx: ox + Math.min(1, sz - 1), ry: oy + sz, heading: 0, side: 1 },
+      { rx: ox, ry: oy + sz, heading: 0, side: 1 },
+      { rx: ox + sz, ry: oy + Math.min(1, sz - 1), heading: 3, side: 1 },
+      { rx: ox + sz, ry: oy, heading: 3, side: 1 },
+      { rx: ox, ry: oy - 1, heading: 2, side: 1 },
+      { rx: ox + Math.min(1, sz - 1), ry: oy - 1, heading: 2, side: 1 },
+      { rx: ox - 1, ry: oy, heading: 1, side: 1 },
+      { rx: ox - 1, ry: oy + Math.min(1, sz - 1), heading: 1, side: 1 }
+    ];
+
+    let roadX = ox;
+    let roadY = oy + sz;
+    this.heading = 0;
+    this.streetSide = 1;
+    let found = false;
+    for (const c of candidates) {
+      const nt = this.world.getTile(c.rx, c.ry);
+      if (this.world.isRoadSurface(nt)) {
+        roadX = c.rx;
+        roadY = c.ry;
+        this.heading = c.heading;
+        this.streetSide = c.side;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      this.syncOutsideTile(hq.x, hq.y);
+      return;
+    }
+
+    this.streetOrigin = { x: roadX, y: roadY };
+    this.crossingStreet = false;
+    this.crossProgress = 0;
+    this.mayorX = 0;
+    this.cameraX = 0;
+    this.mayorFrame = 'R';
+    this.mayorLastDir = 'R';
+    this.mayorWalkIndex = 0;
+    this.mayorAnimTimer = 0;
+    this.mayorTransitionQueue = [];
+    this.prevMoveDir = 0;
+    this.lastWalkDir = 1;
+    this.lastKeyPressed = 'R';
+    this.idleTime = 1.0;
+    this.rebuildStreetCorridor();
+    this.initAmbientEntities();
   }
 
   syncOutsideTile(gx, gy) {
@@ -999,6 +1057,12 @@ class StreetExplorationView {
       return;
     }
 
+    if (b.id === 'police' && this.world.playerRole === 'police') {
+      if (window.cyberAudio) window.cyberAudio.playUpgrade();
+      if (this.onOpenCityMap) this.onOpenCityMap();
+      return;
+    }
+
     const def = CONFIG.TOOLS[b.id];
     let title = def ? def.name : 'City Structure';
     let sign = def?.sideSign || 'BUILDING';
@@ -1311,9 +1375,18 @@ class StreetExplorationView {
 
     let ownershipRow = '';
     if (isBizZone) {
-      const ownerText = building.ownedByPlayer
-        ? `<span style="color:#4ade80">★ OWNED BY ${(this.world.businessmanName || 'VANCE').toUpperCase()} (${building.businessEthics === 'corrupt' ? 'CORRUPT 2X' : 'GOOD / HONEST'})</span>`
-        : `<span style="color:#fbbf24">AVAILABLE FOR ACQUISITION</span>`;
+      let ownerText;
+      if (building.ownedByPlayer) {
+        if (this.world.playerRole === 'police') {
+          ownerText = building.exposedCorruptByPolice
+            ? `<span style="color:#c084fc">⚠ OWNED BY ${(this.world.businessmanName || 'VANCE').toUpperCase()} (EXPOSED CORRUPT)</span>`
+            : `<span style="color:#93c5fd">★ OWNED BY ${(this.world.businessmanName || 'VANCE').toUpperCase()} (UNINVESTIGATED)</span>`;
+        } else {
+          ownerText = `<span style="color:#4ade80">★ OWNED BY ${(this.world.businessmanName || 'VANCE').toUpperCase()} (${building.businessEthics === 'corrupt' ? 'CORRUPT 2X' : 'GOOD / HONEST'})</span>`;
+        }
+      } else {
+        ownerText = `<span style="color:#fbbf24">AVAILABLE FOR ACQUISITION</span>`;
+      }
       ownershipRow = `<div class="insp-row"><span>Ownership Status:</span> <strong>${ownerText}</strong></div>`;
     } else if (building.isHomeResidence) {
       ownershipRow = `<div class="insp-row"><span>Residence Status:</span> <strong style="color:#38bdf8">🏠 EXECUTIVE HOME RESIDENCE HQ</strong></div>`;
@@ -3059,12 +3132,16 @@ class StreetExplorationView {
     const btnHammer = document.getElementById('btn-street-hammer');
 
     const isBM = this.world.playerRole === 'businessman';
+    const isPolice = this.world.playerRole === 'police';
     const mayorName = this.world.mayorName || 'Charles';
     const bmName = this.world.businessmanName || 'Vance';
+    const chiefName = this.world.policeChiefName || 'Mercer';
     const sideLabel = this.getSidewalkCompassLabel(this.streetSide);
+    const popIconEl = document.getElementById('street-stat-pop-icon');
 
     if (isBM) {
       if (moneyEl) moneyEl.textContent = `$${this.world.businessMoney.toLocaleString()}`;
+      if (popIconEl) popIconEl.textContent = '🏢';
       if (popEl) {
         const bs = this.world.businessStats;
         const netMo = bs.netMonthlyCashFlow ?? bs.monthlyIncome;
@@ -3077,8 +3154,24 @@ class StreetExplorationView {
       }
       if (btnEnterHall) btnEnterHall.classList.add('hidden');
       if (btnHammer) btnHammer.classList.add('hidden');
+    } else if (isPolice) {
+      if (moneyEl) moneyEl.textContent = `$${(this.world.policeMoney || 0).toLocaleString()}`;
+      if (popIconEl) popIconEl.textContent = '★';
+      if (popEl) {
+        const staff = this.world.getPoliceStaffSummary();
+        const casesN = (this.world.policePendingCases || []).length;
+        popEl.textContent = `Cred ${this.world.policeCredibility || 0} • ${staff.availableStaff}/${staff.totalStaff} Off.${casesN > 0 ? ` • ⚖ ${casesN}` : ''}`;
+      }
+      if (mayorNameEl) mayorNameEl.textContent = `Chief ${chiefName}:`;
+      if (btnHomeHq) btnHomeHq.classList.add('hidden');
+      if (btnEnterHall) {
+        btnEnterHall.textContent = '🛡 CRIME MAP';
+        btnEnterHall.classList.toggle('hidden', Boolean(this.indoorLocation));
+      }
+      if (btnHammer) btnHammer.classList.add('hidden');
     } else {
       if (moneyEl) moneyEl.textContent = `$${this.world.money.toLocaleString()}`;
+      if (popIconEl) popIconEl.textContent = '👥';
       if (popEl) popEl.textContent = this.world.population.toLocaleString();
       if (mayorNameEl) mayorNameEl.textContent = `Mayor ${mayorName}:`;
       if (btnHomeHq) btnHomeHq.classList.add('hidden');
@@ -3103,7 +3196,29 @@ class StreetExplorationView {
   }
 
   // Automatically toggles Night -> Day -> Night every 10 minutes of real time (starting in Night)
+  setLightingMode(mode) {
+    if (mode === 'day') {
+      this.lightingMode = 'day';
+      this.daylightMode = true;
+    } else if (mode === 'cycle') {
+      this.lightingMode = 'cycle';
+      this.dayNightStartTime = Date.now();
+      this.daylightMode = false;
+    } else {
+      this.lightingMode = 'night';
+      this.daylightMode = false;
+    }
+  }
+
   syncRealTimeDayNight() {
+    if (this.lightingMode === 'night') {
+      this.daylightMode = false;
+      return;
+    }
+    if (this.lightingMode === 'day') {
+      this.daylightMode = true;
+      return;
+    }
     const elapsed = Math.max(0, Date.now() - (this.dayNightStartTime || Date.now()));
     const phase = Math.floor(elapsed / (this.dayNightCycleMs || 600000)) % 2;
     this.daylightMode = phase === 1;
@@ -3185,6 +3300,9 @@ class StreetExplorationView {
     if (this.world.playerRole === 'businessman') {
       this.drawAIMayorNPC(ctx, groundY);
     } else if (this.world.playerRole === 'mayor') {
+      this.drawAIBusinessmanNPC(ctx, groundY);
+    } else if (this.world.playerRole === 'police') {
+      this.drawAIMayorNPC(ctx, groundY);
       this.drawAIBusinessmanNPC(ctx, groundY);
     }
     const crossingInFrontOfCurb = this.crossingStreet && this.crossProgress > 0.15 && this.crossProgress < 0.85;
@@ -3760,19 +3878,22 @@ class StreetExplorationView {
       mCtx.fillRect(cwPx + cellW * 0.2, cwPy + cellH * 0.2, cellW * 0.6, cellH * 0.6);
     }
 
-    // 2.5 Draw AI Mayor NPC dot (when Business Man) or AI Business Man NPC dot (when Mayor) on top-down minimap
-    const activeAiNpc = this.world.playerRole === 'businessman' ? this.aiMayorNPC : this.aiBusinessmanNPC;
-    if (activeAiNpc) {
-      const npcSlotFloat = activeAiNpc.x / this.slotWidth;
+    // 2.5 Draw AI Mayor & AI Business Man NPC dots on top-down minimap (both when playing as Police Chief!)
+    const npcDots = [];
+    if (this.world.playerRole === 'businessman' || this.world.playerRole === 'police') {
+      if (this.aiMayorNPC) npcDots.push({ npc: this.aiMayorNPC, corrupt: this.world.aiMayorAlignment === 'corrupt' });
+    }
+    if (this.world.playerRole === 'mayor' || this.world.playerRole === 'police') {
+      if (this.aiBusinessmanNPC) npcDots.push({ npc: this.aiBusinessmanNPC, corrupt: this.world.aiBusinessmanAlignment === 'corrupt' });
+    }
+    for (const entry of npcDots) {
+      const npcSlotFloat = entry.npc.x / this.slotWidth;
       const npcGX = this.streetOrigin.x + fwd.dx * npcSlotFloat;
       const npcGY = this.streetOrigin.y + fwd.dy * npcSlotFloat;
       const npcPx = (npcGX + 0.5 - startX) * cellW;
       const npcPy = (npcGY + 0.5 - startY) * cellH;
-      const isCorruptAi = this.world.playerRole === 'businessman'
-        ? this.world.aiMayorAlignment === 'corrupt'
-        : this.world.aiBusinessmanAlignment === 'corrupt';
       mCtx.save();
-      mCtx.fillStyle = isCorruptAi ? '#a855f7' : '#facc15';
+      mCtx.fillStyle = entry.corrupt ? '#a855f7' : '#facc15';
       mCtx.strokeStyle = '#ffffff';
       mCtx.lineWidth = 1.2;
       mCtx.beginPath();
@@ -4267,6 +4388,7 @@ class StreetExplorationView {
     const b = slot.building;
     if (!b) return 'ENTER [E]';
     if (b.id === 'city_hall') return this.world.playerRole === 'mayor' ? "MAYOR'S OFFICE [E]" : 'ENTER [E]';
+    if (b.id === 'police' && this.world.playerRole === 'police') return 'CRIME COMMAND MAP [E]';
     if (this.world.playerRole === 'businessman') {
       if (b.isHomeResidence) return 'RETURN HOME [E]';
       if (b.category === 'zones' && (b.zoneType === 'comm' || b.zoneType === 'ind')) {
@@ -4920,9 +5042,12 @@ class StreetExplorationView {
 
     // Status tag beside Player's feet
     const isBM = this.world.playerRole === 'businessman';
+    const isPolice = this.world.playerRole === 'police';
     const rolePrefix = isBM
       ? `Executive ${this.world.businessmanName || 'Vance'}`
-      : `Mayor ${this.world.mayorName || 'Charles'}`;
+      : isPolice
+        ? `Chief ${this.world.policeChiefName || 'Mercer'}`
+        : `Mayor ${this.world.mayorName || 'Charles'}`;
     const mayorLabel = `${rolePrefix}: ${this.mayorActivity.replace('Outside ', '')}`;
     ctx.font = '11px "Segoe UI", sans-serif';
     const tagW = Math.max(145, Math.ceil(ctx.measureText(mayorLabel).width) + 14);

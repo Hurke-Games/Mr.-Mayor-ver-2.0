@@ -50,6 +50,9 @@ window.addEventListener('DOMContentLoaded', () => {
 
       try {
         if (world.speed > 0) {
+          if (world.playerRole === 'police' && typeof world.stepMovingPatrols === 'function') {
+            world.stepMovingPatrols(dt, world.speed);
+          }
           const baseStepInterval = 1.35;
           simAccumulator += dt * world.speed;
           while (simAccumulator >= baseStepInterval) {

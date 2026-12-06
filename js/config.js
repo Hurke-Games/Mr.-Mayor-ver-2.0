@@ -506,6 +506,35 @@ const CONFIG = {
     { id: 'none', name: 'For Sale', key: '1', color: '#ffffff' },
     { id: 'biz_upgradable', name: 'Upgradable', key: '2', color: '#fb923c' },
     { id: 'biz_owned', name: 'Owned', key: '3', color: '#4ade80' }
+  ],
+
+  // Police Chief Configuration (Two Currencies: Credibility + Personal Funds)
+  POLICE_CHIEF: {
+    startingFunds: 5000,
+    startingCredibility: 50,
+    monthlySalary: 1200,
+    officersPerStation: 6,
+    patrolRadius: 6,
+    patrolSweepRadius: 3,               // Moving patrol cruiser sweeps road + adjacent blocks (radius 3)
+    patrolTilesPerDay: 5.0,             // Road tiles traversed per in-game day along plotted beat loop
+    patrolDurationDays: 7,              // 1 week of 85% crime suppression after a patrol passes
+    patrolCrimeReduction: 0.85,
+    investigationRadius: 6,
+    stageFieldDays: [4, 5, 5],          // In-game days detective works in the field per stage (scaled by effectiveness)
+    repeatOffenderRadius: 10,           // Radius ~10 city squares
+    repeatOffenderCrimeReduction: 0.20, // 20% crime reduction when jailed
+    repeatOffenderDurationDays: 720,    // 2 in-game years (24 months * 30 days)
+    bribeCrimeHeatDays: 21,             // Taking a bribe emboldens local offenders for 3 weeks
+    failedStingHeatDays: 14,            // Blown Stage 3 sting sparks 2 weeks of local crime heat
+    fullEffDist: 6,                     // 100% effectiveness within 6 squares of operational station
+    effDecayPerTile: 0.025,             // Lowers smoothly with distance from nearest station
+    minEffectiveness: 0.25
+  },
+
+  POLICE_OVERLAYS: [
+    { id: 'crime', name: 'Crime & Dispatch Map', key: '1', color: '#f43f5e' },
+    { id: 'patrols', name: 'Patrol Coverage (7d)', key: '2', color: '#38bdf8' },
+    { id: 'investigations', name: 'Investigations & Crackdowns', key: '3', color: '#c084fc' }
   ]
 };
 

@@ -4,9 +4,22 @@ class CityWorld {
     this.size = size;
     this.cityName = 'METROVALE';
     this.mayorName = 'Charles';
-    this.playerRole = 'mayor'; // 'mayor' or 'businessman'
+    this.playerRole = 'mayor'; // 'mayor' | 'businessman' | 'police'
     this.businessmanName = 'Vance';
     this.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 30000;
+    this.policeChiefName = 'Mercer';
+    this.policeMoney = CONFIG.POLICE_CHIEF?.startingFunds ?? 5000;       // Currency 1: Personal / Slush Funds ($)
+    this.policeCredibility = CONFIG.POLICE_CHIEF?.startingCredibility ?? 50; // Currency 2: Credibility Score (★)
+    this.policeAssignments = [];      // Patrol beat loops & Detective investigation posts
+    this.policeSuppressionZones = []; // [{ id, x, y, radius: 10, reductionPct: 0.20, daysRemaining: 720, label }]
+    this.policeCrimeHeatZones = [];   // [{ id, x, y, radius: 6, delta: 8..10, daysRemaining, label }]
+    this.policePendingCases = [];     // Active 4-tab deductive cases
+    this.policeIntelLog = [];         // Recent discoveries & closed/resolved cases
+    this.policeTilePatrol = {};       // { "x,y": { daysLeft: 1..7, effectiveness: 0.25..1.0 } }
+    this.policeRecentTemplates = [];  // Recently used case templateIds to prevent repeats
+    this.policeNextId = 1;
+    this.policeOverlayRefreshAccum = 0;
+    this.policeNeedsOverlayRefresh = false;
     this.aiMayorAlignment = Math.random() < 0.5 ? 'good' : 'corrupt'; // 'good' or 'corrupt'
     this.aiBusinessmanAlignment = Math.random() < 0.5 ? 'good' : 'corrupt'; // 'good' or 'corrupt'
     this.aiBusinessmanStance = 'neutral'; // 'ally' | 'hedger' | 'rival' | 'neutral'
@@ -67,6 +80,8 @@ class CityWorld {
       morale: 85,
       avgPollution: 0,
       avgCrime: 5,
+      patrolCoveragePct: 0,
+      crimeGrade: 'A',
       avgHealth: 75,
       avgTraffic: 0,
       waterCoverage: 100,
@@ -372,8 +387,11 @@ class CityWorld {
       this.placeTool(cx - 5, y, 'road', true);
       this.placeTool(cx + 5, y, 'road', true);
     }
-    // Place 2x2 City Hall right on the street at (cx - 1, cy - 2) -> spans x=21..22, y=22..23 + Wind Turbine
+    // Place 2x2 City Hall at (cx - 1, cy - 2) -> x=21..22, y=22..23,
+    // 2x2 Police Station right between City Hall & Windmill at (cx - 3, cy - 2) -> x=19..20, y=22..23,
+    // and Wind Turbine at (cx - 4, cy - 1) -> x=18, y=23
     this.placeTool(cx - 1, cy - 2, 'city_hall', true);
+    this.placeTool(cx - 3, cy - 2, 'police', true);
     this.placeTool(cx - 4, cy - 1, 'wind_plant', true);
 
     // Place Water Pumping Station at (x29,y28) -> internal grid (gx = 28, gy = 28)
@@ -483,6 +501,1032 @@ class CityWorld {
     // If no city hall exists, place a 2x2 City Hall at (21, 22) for free
     this.placeTool(21, 22, 'city_hall', true);
     return { x: 22, y: 23 };
+  }
+
+  // Finds the Police Station closest to City Hall (Police Chief's starting HQ on both maps)
+  findPoliceChiefHQ() {
+    const ch = this.findCityHall();
+    let best = null;
+    let bestDist = Infinity;
+
+    for (let y = 0; y < this.size; y++) {
+      for (let x = 0; x < this.size; x++) {
+        const t = this.grid[y][x];
+        if (!t.building || t.building.id !== 'police') continue;
+        if ((t.building.size || 1) > 1 && !t.building.isOrigin) continue;
+        const sz = t.building.size || 1;
+        const cx = x + (sz - 1) * 0.5;
+        const cy = y + (sz - 1) * 0.5;
+        const d = Math.hypot(cx - ch.x, cy - ch.y);
+        if (d < bestDist) {
+          bestDist = d;
+          best = {
+            originX: x,
+            originY: y,
+            size: sz,
+            x: x + Math.floor(sz * 0.5),
+            y: y + sz - 1
+          };
+        }
+      }
+    }
+
+    if (best) return best;
+    return { originX: ch.x - 2, originY: ch.y - 1, size: 2, x: ch.x - 2, y: ch.y };
+  }
+
+  resetPoliceChiefState() {
+    const cfg = CONFIG.POLICE_CHIEF || {};
+    this.policeMoney = cfg.startingFunds ?? 5000;
+    this.policeCredibility = cfg.startingCredibility ?? 50;
+    this.policeAssignments = [];
+    this.policeSuppressionZones = [];
+    this.policePendingCases = [];
+    this.policeIntelLog = [];
+    this.policeAssignments = [];
+    this.policeSuppressionZones = [];
+    this.policeCrimeHeatZones = [];
+    this.policePendingCases = [];
+    this.policeIntelLog = [];
+    this.policeTilePatrol = {};
+    this.policeRecentTemplates = [];
+    this.policeNextId = 1;
+    this.policeOverlayRefreshAccum = 0;
+    this.policeNeedsOverlayRefresh = false;
+  }
+
+  getPoliceStationAtTile(gx, gy) {
+    const stations = this.getPoliceStationsList();
+    for (const st of stations) {
+      if (gx >= st.x && gx < st.x + st.size && gy >= st.y && gy < st.y + st.size) {
+        return st;
+      }
+    }
+    return null;
+  }
+
+  findNearestRoadTile(gx, gy, maxDist = 5) {
+    const startTile = this.getTile(gx, gy);
+    if (this.isRoadSurface(startTile)) return { x: gx, y: gy };
+    let best = null;
+    let bestD = Infinity;
+    for (let r = 1; r <= maxDist; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          const nt = this.getTile(gx + dx, gy + dy);
+          if (this.isRoadSurface(nt)) {
+            const d = Math.hypot(dx, dy);
+            if (d < bestD) {
+              bestD = d;
+              best = { x: nt.x, y: nt.y };
+            }
+          }
+        }
+      }
+      if (best) return best;
+    }
+    return { x: gx, y: gy };
+  }
+
+  findStationRoadAnchor(station) {
+    if (!station) return null;
+    const candidates = [];
+    const sz = station.size || 2;
+    // Check perimeter tiles touching the Police Station (preferring south/front road)
+    for (let dy = -1; dy <= sz; dy++) {
+      for (let dx = -1; dx <= sz; dx++) {
+        if (dx >= 0 && dx < sz && dy >= 0 && dy < sz) continue;
+        if ((dx === -1 || dx === sz) && (dy === -1 || dy === sz)) continue;
+        const tx = station.x + dx;
+        const ty = station.y + dy;
+        const t = this.getTile(tx, ty);
+        if (this.isRoadSurface(t)) {
+          const priority = dy === sz ? 0 : (dx === sz || dx === -1 ? 1 : 2);
+          candidates.push({ x: tx, y: ty, priority });
+        }
+      }
+    }
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => a.priority - b.priority);
+      return { x: candidates[0].x, y: candidates[0].y };
+    }
+    return this.findNearestRoadTile(Math.round(station.cx), Math.round(station.cy), 6);
+  }
+
+  // BFS shortest path along surface roads between two grid tiles (graceful fallback if disconnected)
+  computeRoadPath(startX, startY, endX, endY) {
+    if (startX === endX && startY === endY) return [{ x: startX, y: startY }];
+    const key = (x, y) => `${x},${y}`;
+    const startKey = key(startX, startY);
+    const endKey = key(endX, endY);
+    const visited = new Set([startKey]);
+    const parent = new Map();
+    const queue = [{ x: startX, y: startY }];
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    let found = false;
+
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      for (const [dx, dy] of dirs) {
+        const nx = cur.x + dx;
+        const ny = cur.y + dy;
+        const nk = key(nx, ny);
+        if (visited.has(nk)) continue;
+        const nt = this.getTile(nx, ny);
+        if (!nt) continue;
+        if (nk === endKey) {
+          parent.set(nk, cur);
+          found = true;
+          break;
+        }
+        if (!this.isRoadSurface(nt)) continue;
+        visited.add(nk);
+        parent.set(nk, cur);
+        queue.push({ x: nx, y: ny });
+      }
+      if (found) break;
+    }
+
+    if (found) {
+      const path = [{ x: endX, y: endY }];
+      let k = endKey;
+      while (parent.has(k)) {
+        const prev = parent.get(k);
+        path.push({ x: prev.x, y: prev.y });
+        k = key(prev.x, prev.y);
+      }
+      path.reverse();
+      return path;
+    }
+
+    // Fallback straight Manhattan path if roads aren't yet connected
+    const fallback = [{ x: startX, y: startY }];
+    let cx = startX;
+    let cy = startY;
+    while (cx !== endX) {
+      cx += cx < endX ? 1 : -1;
+      fallback.push({ x: cx, y: cy });
+    }
+    while (cy !== endY) {
+      cy += cy < endY ? 1 : -1;
+      fallback.push({ x: cx, y: cy });
+    }
+    return fallback;
+  }
+
+  buildBeatRouteFromPoints(station, waypoints = [], closeToStation = true) {
+    const anchor = this.findStationRoadAnchor(station);
+    if (!anchor) return null;
+    const routeTiles = [{ x: anchor.x, y: anchor.y }];
+    let prev = anchor;
+    for (const wp of waypoints) {
+      const seg = this.computeRoadPath(prev.x, prev.y, wp.x, wp.y);
+      for (let i = 1; i < seg.length; i++) routeTiles.push(seg[i]);
+      prev = wp;
+    }
+    if (closeToStation && waypoints.length > 0) {
+      const retSeg = this.computeRoadPath(prev.x, prev.y, anchor.x, anchor.y);
+      for (let i = 1; i < retSeg.length; i++) routeTiles.push(retSeg[i]);
+    }
+    const cfg = CONFIG.POLICE_CHIEF || {};
+    const tilesPerDay = cfg.patrolTilesPerDay ?? 5.0;
+    const totalTiles = Math.max(1, routeTiles.length - 1);
+    const estLoopDays = Math.round((totalTiles / tilesPerDay) * 10) / 10;
+    let effSum = 0;
+    for (const pt of routeTiles) {
+      effSum += this.getPoliceDistanceEffectiveness(pt.x, pt.y).effectiveness;
+    }
+    const avgEffPct = Math.round((effSum / Math.max(1, routeTiles.length)) * 100);
+    return { anchor, routeTiles, totalTiles, estLoopDays, avgEffPct };
+  }
+
+  createPolicePatrolBeat(station, waypoints = []) {
+    if (!station) return { ok: false, reason: 'Select an operational Police Station to start the patrol beat.' };
+    if (!Array.isArray(waypoints) || waypoints.length === 0) {
+      return { ok: false, reason: 'Click at least one road waypoint before returning to the station.' };
+    }
+    const summary = this.getPoliceStaffSummary();
+    if (summary.availableStaff < 1) {
+      return {
+        ok: false,
+        reason: `No available officers (${summary.assignedStaff}/${summary.totalStaff} deployed). Recall a unit or wait for more Police Stations.`
+      };
+    }
+
+    const built = this.buildBeatRouteFromPoints(station, waypoints, true);
+    if (!built || built.routeTiles.length < 2) {
+      return { ok: false, reason: 'Unable to build a valid road loop from this station.' };
+    }
+
+    if (!Array.isArray(this.policeAssignments)) this.policeAssignments = [];
+    const existingBeats = this.policeAssignments.filter(a => a.type === 'patrol').length;
+    const beatObj = {
+      id: `pa_${this.policeNextId++}`,
+      type: 'patrol',
+      mode: 'beat_loop',
+      name: `BEAT-${existingBeats + 1}`,
+      stationX: station.x,
+      stationY: station.y,
+      stationCx: station.cx,
+      stationCy: station.cy,
+      x: built.anchor.x,
+      y: built.anchor.y,
+      waypoints: waypoints.map(w => ({ x: w.x, y: w.y })),
+      routeTiles: built.routeTiles,
+      estLoopDays: built.estLoopDays,
+      officers: 1,
+      cruisers: [
+        {
+          routePos: 0,
+          posX: built.routeTiles[0].x,
+          posY: built.routeTiles[0].y,
+          lastTileIdx: 0,
+          trail: []
+        }
+      ],
+      assignedDay: this.tickCount
+    };
+
+    this.policeAssignments.push(beatObj);
+    // Initial sweep at the starting station anchor so the Crime Map immediately responds
+    this.stampCruiserSweepAt(built.anchor.x, built.anchor.y);
+    this.recalculateAll();
+    this.addAlert(
+      `🛡 ${beatObj.name} DISPATCHED from ${this.formatSquare(station.x, station.y)} (${built.totalTiles} road tiles • ~${built.estLoopDays}d/loop • ${built.avgEffPct}% avg eff.)`,
+      'info',
+      { x: built.anchor.x, y: built.anchor.y }
+    );
+    return { ok: true, assignment: beatObj };
+  }
+
+  addOfficerToPatrolBeat(assignmentId) {
+    const summary = this.getPoliceStaffSummary();
+    if (summary.availableStaff < 1) {
+      return { ok: false, reason: 'No available officers to add to this patrol beat.' };
+    }
+    const beat = (this.policeAssignments || []).find(a => a.id === assignmentId && a.type === 'patrol');
+    if (!beat) return { ok: false, reason: 'Patrol beat not found.' };
+    beat.officers = (beat.officers || 1) + 1;
+    const len = Math.max(1, (beat.routeTiles || []).length - 1);
+    beat.cruisers = [];
+    for (let i = 0; i < beat.officers; i++) {
+      const startPos = (i * len) / beat.officers;
+      const idx = Math.floor(startPos) % Math.max(1, (beat.routeTiles || []).length);
+      const pt = (beat.routeTiles && beat.routeTiles[idx]) ? beat.routeTiles[idx] : { x: beat.x, y: beat.y };
+      beat.cruisers.push({
+        routePos: startPos,
+        posX: pt.x,
+        posY: pt.y,
+        lastTileIdx: idx,
+        trail: []
+      });
+      this.stampCruiserSweepAt(pt.x, pt.y);
+    }
+    this.recalculateAll();
+    return { ok: true, assignment: beat };
+  }
+
+  stampCruiserSweepAt(tx, ty) {
+    const cfg = CONFIG.POLICE_CHIEF || {};
+    const rad = cfg.patrolSweepRadius ?? 3;
+    const days = cfg.patrolDurationDays ?? 7;
+    const { effectiveness } = this.getPoliceDistanceEffectiveness(tx, ty);
+    if (!this.policeTilePatrol) this.policeTilePatrol = {};
+    this.applyRadialEffect(tx, ty, rad, (nt) => {
+      const key = `${nt.x},${nt.y}`;
+      const prev = this.policeTilePatrol[key];
+      const nextEff = prev && prev.daysLeft >= days ? Math.max(prev.effectiveness, effectiveness) : effectiveness;
+      this.policeTilePatrol[key] = { daysLeft: days, effectiveness: nextEff };
+    });
+  }
+
+  // Smooth real-time movement for all Police Chief Patrol Cruisers along their closed road loops
+  stepMovingPatrols(dt, speedMultiplier = 1) {
+    if (this.playerRole !== 'police' || !speedMultiplier || speedMultiplier <= 0) return;
+    const cfg = CONFIG.POLICE_CHIEF || {};
+    const tilesPerDay = cfg.patrolTilesPerDay ?? 5.0;
+    const baseStepInterval = 1.35; // 1 in-game day = 1.35s at 1x speed (matches main.js)
+    const tilesPerSec = (tilesPerDay / baseStepInterval) * speedMultiplier;
+    const step = tilesPerSec * dt;
+
+    for (const a of (this.policeAssignments || [])) {
+      if (a.type !== 'patrol') continue;
+      if (!Array.isArray(a.routeTiles) || a.routeTiles.length < 2) continue;
+      const loopLen = a.routeTiles.length - 1;
+
+      // Ensure cruisers array matches officer count (handles loaded legacy saves gracefully)
+      if (!Array.isArray(a.cruisers) || a.cruisers.length !== (a.officers || 1)) {
+        a.cruisers = [];
+        const n = Math.max(1, a.officers || 1);
+        for (let i = 0; i < n; i++) {
+          const sp = (i * loopLen) / n;
+          const idx = Math.floor(sp) % a.routeTiles.length;
+          a.cruisers.push({
+            routePos: sp,
+            posX: a.routeTiles[idx].x,
+            posY: a.routeTiles[idx].y,
+            lastTileIdx: idx,
+            trail: []
+          });
+        }
+      }
+
+      for (const c of a.cruisers) {
+        c.routePos = (c.routePos + step) % loopLen;
+        const idx = Math.floor(c.routePos);
+        const frac = c.routePos - idx;
+        const p0 = a.routeTiles[idx];
+        const p1 = a.routeTiles[(idx + 1) % a.routeTiles.length];
+        c.posX = p0.x + (p1.x - p0.x) * frac;
+        c.posY = p0.y + (p1.y - p0.y) * frac;
+
+        if (idx !== c.lastTileIdx) {
+          if (!Array.isArray(c.trail)) c.trail = [];
+          c.trail.unshift({ x: p0.x, y: p0.y });
+          if (c.trail.length > 7) c.trail.length = 7;
+          c.lastTileIdx = idx;
+          this.stampCruiserSweepAt(p0.x, p0.y);
+          this.policeNeedsOverlayRefresh = true;
+        }
+      }
+    }
+
+    if (this.policeNeedsOverlayRefresh) {
+      this.policeOverlayRefreshAccum = (this.policeOverlayRefreshAccum || 0) + dt;
+      if (this.policeOverlayRefreshAccum >= 0.35) {
+        this.policeOverlayRefreshAccum = 0;
+        this.policeNeedsOverlayRefresh = false;
+        this.recalculateOverlays();
+        this.recalculateTotals();
+      }
+    }
+  }
+
+  getPoliceStationsList() {
+    const stations = [];
+    for (let y = 0; y < this.size; y++) {
+      for (let x = 0; x < this.size; x++) {
+        const t = this.grid[y][x];
+        if (!t.building || t.building.id !== 'police') continue;
+        if ((t.building.size || 1) > 1 && !t.building.isOrigin) continue;
+        const sz = t.building.size || 1;
+        const online = this.isBuildingOperational(t);
+        stations.push({
+          x,
+          y,
+          size: sz,
+          cx: x + (sz - 1) * 0.5,
+          cy: y + (sz - 1) * 0.5,
+          online
+        });
+      }
+    }
+    return stations;
+  }
+
+  getPoliceStaffSummary() {
+    const cfg = CONFIG.POLICE_CHIEF || {};
+    const perStation = cfg.officersPerStation ?? 6;
+    const stations = this.getPoliceStationsList();
+    const onlineStations = stations.filter(s => s.online).length;
+    const totalStations = stations.length;
+    const totalStaff = Math.max(onlineStations > 0 ? onlineStations * perStation : (totalStations > 0 ? perStation : 0), 0);
+
+    let patrolOfficers = 0;
+    let investigateOfficers = 0;
+    for (const a of (this.policeAssignments || [])) {
+      const n = Math.max(1, a.officers || 1);
+      if (a.type === 'investigate') investigateOfficers += n;
+      else patrolOfficers += n;
+    }
+    const assignedStaff = patrolOfficers + investigateOfficers;
+    const availableStaff = Math.max(0, totalStaff - assignedStaff);
+    return {
+      totalStations,
+      onlineStations,
+      totalStaff,
+      patrolOfficers,
+      investigateOfficers,
+      assignedStaff,
+      availableStaff
+    };
+  }
+
+  // Distance-based effectiveness from the nearest Police Station (100% within 6 squares, decaying to 25% far away)
+  getPoliceDistanceEffectiveness(x, y) {
+    const cfg = CONFIG.POLICE_CHIEF || {};
+    const stations = this.getPoliceStationsList();
+    if (stations.length === 0) {
+      return { dist: 99, effectiveness: cfg.minEffectiveness ?? 0.25, nearestStation: null };
+    }
+    const pool = stations.some(s => s.online) ? stations.filter(s => s.online) : stations;
+    let bestDist = Infinity;
+    let nearest = null;
+    for (const st of pool) {
+      const d = Math.hypot(x - st.cx, y - st.cy);
+      if (d < bestDist) {
+        bestDist = d;
+        nearest = st;
+      }
+    }
+    const fullDist = cfg.fullEffDist ?? 6;
+    const decay = cfg.effDecayPerTile ?? 0.025;
+    const minEff = cfg.minEffectiveness ?? 0.25;
+    let eff = Math.max(minEff, Math.min(1.0, 1.0 - Math.max(0, bestDist - fullDist) * decay));
+    if (nearest && !nearest.online) eff = Math.max(minEff, eff * 0.5);
+    return {
+      dist: Math.round(bestDist * 10) / 10,
+      effectiveness: Math.round(eff * 100) / 100,
+      nearestStation: nearest
+    };
+  }
+
+  assignPoliceOfficer(x, y, type = 'patrol') {
+    const tile = this.getTile(x, y);
+    if (!tile) return { ok: false, reason: 'Invalid tile.' };
+    const summary = this.getPoliceStaffSummary();
+    if (summary.availableStaff < 1) {
+      return {
+        ok: false,
+        reason: `No available officers (${summary.assignedStaff}/${summary.totalStaff} deployed). Recall an officer or wait for more Police Stations.`
+      };
+    }
+
+    const kind = type === 'investigate' ? 'investigate' : 'patrol';
+    if (!Array.isArray(this.policeAssignments)) this.policeAssignments = [];
+    let existing = this.policeAssignments.find(a => a.x === x && a.y === y && a.type === kind);
+    if (existing) {
+      existing.officers = (existing.officers || 1) + 1;
+    } else {
+      existing = {
+        id: `pa_${this.policeNextId++}`,
+        type: kind,
+        x,
+        y,
+        officers: 1,
+        progress: 0,
+        assignedDay: this.tickCount
+      };
+      this.policeAssignments.push(existing);
+    }
+
+    // Immediate patrol sweep when assigning a patrol officer so the Crime Map updates right away!
+    if (kind === 'patrol') {
+      this.applyPatrolSweepFromAssignment(existing);
+    }
+
+    this.recalculateAll();
+    return { ok: true, assignment: existing };
+  }
+
+  applyPatrolSweepFromAssignment(assignment) {
+    const cfg = CONFIG.POLICE_CHIEF || {};
+    const baseRad = cfg.patrolRadius ?? 6;
+    const rad = Math.min(9, baseRad + Math.max(0, (assignment.officers || 1) - 1));
+    const days = cfg.patrolDurationDays ?? 7;
+    const { effectiveness } = this.getPoliceDistanceEffectiveness(assignment.x, assignment.y);
+    if (!this.policeTilePatrol) this.policeTilePatrol = {};
+
+    this.applyRadialEffect(assignment.x, assignment.y, rad, (nt) => {
+      const key = `${nt.x},${nt.y}`;
+      const prev = this.policeTilePatrol[key];
+      const nextEff = prev && prev.daysLeft > 0 ? Math.max(prev.effectiveness, effectiveness) : effectiveness;
+      this.policeTilePatrol[key] = { daysLeft: days, effectiveness: nextEff };
+    });
+  }
+
+  recallPoliceAssignment(assignmentId, removeOne = false) {
+    if (!Array.isArray(this.policeAssignments)) return { ok: false };
+    const idx = this.policeAssignments.findIndex(a => a.id === assignmentId);
+    if (idx === -1) return { ok: false };
+    const target = this.policeAssignments[idx];
+    if (removeOne && (target.officers || 1) > 1) {
+      target.officers -= 1;
+      if (target.type === 'patrol' && Array.isArray(target.cruisers) && target.cruisers.length > target.officers) {
+        target.cruisers.pop();
+      }
+    } else {
+      this.policeAssignments.splice(idx, 1);
+    }
+    this.recalculateAll();
+    return { ok: true };
+  }
+
+  recallPoliceAtTile(x, y, type = null) {
+    if (!Array.isArray(this.policeAssignments)) return { ok: false };
+    const before = this.policeAssignments.length;
+    this.policeAssignments = this.policeAssignments.filter(a => {
+      if (a.x !== x || a.y !== y) return true;
+      if (type && a.type !== type) return true;
+      return false;
+    });
+    if (this.policeAssignments.length !== before) {
+      this.recalculateAll();
+      return { ok: true };
+    }
+    return { ok: false };
+  }
+
+  // Daily Police Chief operations: patrol decay, 2-year crackdown timers, crime heat decay, detective scouting & 4-tab case progression
+  stepPoliceChiefOperations() {
+    if (this.playerRole !== 'police') return;
+    const cfg = CONFIG.POLICE_CHIEF || {};
+
+    // 1. Decrement 7-day patrol timers across the city
+    if (!this.policeTilePatrol) this.policeTilePatrol = {};
+    for (const key of Object.keys(this.policeTilePatrol)) {
+      const entry = this.policeTilePatrol[key];
+      entry.daysLeft = (entry.daysLeft || 0) - 1;
+      if (entry.daysLeft <= 0) {
+        delete this.policeTilePatrol[key];
+      }
+    }
+
+    // 2. Decrement 2-year (720-day) Repeat Offender crime suppression circles
+    if (Array.isArray(this.policeSuppressionZones)) {
+      for (let i = this.policeSuppressionZones.length - 1; i >= 0; i--) {
+        const z = this.policeSuppressionZones[i];
+        z.daysRemaining = (z.daysRemaining || 0) - 1;
+        if (z.daysRemaining <= 0) {
+          this.addAlert(
+            `2-year crime reduction circle around ${this.formatSquare(z.x, z.y)} has expired (${z.label || 'Repeat Offender'}).`,
+            'warn',
+            { x: z.x, y: z.y }
+          );
+          this.policeSuppressionZones.splice(i, 1);
+        }
+      }
+    }
+
+    // 2.5 Decrement temporary Crime Heat Zones (bribe blowback or blown Stage 3 stings)
+    if (Array.isArray(this.policeCrimeHeatZones)) {
+      for (let i = this.policeCrimeHeatZones.length - 1; i >= 0; i--) {
+        const hz = this.policeCrimeHeatZones[i];
+        hz.daysRemaining = (hz.daysRemaining || 0) - 1;
+        if (hz.daysRemaining <= 0) {
+          this.policeCrimeHeatZones.splice(i, 1);
+        }
+      }
+    }
+
+    // 3. Enforce staff cap if a station went offline or was demolished
+    const summary = this.getPoliceStaffSummary();
+    if (summary.assignedStaff > summary.totalStaff && Array.isArray(this.policeAssignments)) {
+      let excess = summary.assignedStaff - summary.totalStaff;
+      while (excess > 0 && this.policeAssignments.length > 0) {
+        const last = this.policeAssignments[this.policeAssignments.length - 1];
+        if ((last.officers || 1) > 1) {
+          last.officers -= 1;
+          if (last.type === 'patrol' && Array.isArray(last.cruisers) && last.cruisers.length > last.officers) {
+            last.cruisers.pop();
+          }
+        } else {
+          this.policeAssignments.pop();
+        }
+        excess--;
+      }
+    }
+
+    // 4. Keep static legacy patrol pins sweeping if loaded from an older save; moving loop patrols sweep via stepMovingPatrols()
+    for (const a of (this.policeAssignments || [])) {
+      if (a.type === 'patrol' && a.mode !== 'beat_loop') {
+        this.applyPatrolSweepFromAssignment(a);
+      }
+    }
+
+    // 5. Advance active 4-tab cases currently doing field work between Tabs 1 -> 2 -> 3
+    const stageDays = cfg.stageFieldDays || [4, 5, 5];
+    if (!Array.isArray(this.policePendingCases)) this.policePendingCases = [];
+    for (const c of this.policePendingCases) {
+      if (c.status !== 'field_work') continue;
+      const linkedAssign = (this.policeAssignments || []).find(a => a.id === c.assignmentId && a.type === 'investigate');
+      const officerCount = linkedAssign ? Math.max(1, linkedAssign.officers || 1) : 1;
+      const { effectiveness } = this.getPoliceDistanceEffectiveness(c.x, c.y);
+      const nextStageIdx = Math.min(2, c.maxUnlockedStage || 1); // 1 -> Stage 2, 2 -> Stage 3
+      const baseDays = stageDays[nextStageIdx] || 5;
+      const dailyGain = (100 / baseDays) * (0.55 + 0.65 * effectiveness) * (1 + (officerCount - 1) * 0.45);
+      c.fieldProgress = Math.min(100, (c.fieldProgress || 0) + dailyGain);
+
+      if (c.fieldProgress >= 100) {
+        c.fieldProgress = 0;
+        c.maxUnlockedStage = Math.min(3, (c.maxUnlockedStage || 1) + 1);
+        c.status = 'awaiting_chief';
+        const tabLabel = c.maxUnlockedStage === 2 ? 'TAB 2 (FOLLOW-UP CLUE)' : 'TAB 3 (FINAL STRATEGY)';
+        this.addAlert(
+          `📋 DETECTIVE RETURNED — ${tabLabel} READY on "${c.title}" at ${this.formatSquare(c.x, c.y)}! Open Case Files to direct the next move.`,
+          'combo',
+          { x: c.x, y: c.y }
+        );
+      }
+    }
+
+    // 6. Advance Detective scouting to open NEW 4-tab cases (1 active case per detective post at a time)
+    const invRad = cfg.investigationRadius ?? 6;
+    for (const a of (this.policeAssignments || [])) {
+      if (a.type !== 'investigate') continue;
+      const activeForPost = this.policePendingCases.some(c => c.assignmentId === a.id);
+      if (activeForPost) continue;
+
+      const { effectiveness } = this.getPoliceDistanceEffectiveness(a.x, a.y);
+      const scoutDays = stageDays[0] || 4;
+      const gain = (100 / scoutDays) * (0.55 + 0.65 * effectiveness) * (1 + (Math.max(1, a.officers || 1) - 1) * 0.45);
+      a.progress = (a.progress || 0) + gain;
+
+      if (a.progress >= 100) {
+        a.progress = 0;
+        if (this.policePendingCases.length >= 6) continue;
+        this.triggerInvestigationDiscovery(a, invRad, effectiveness);
+      }
+    }
+
+    // 7. Monthly Chief salary & Credibility standing tied to City Crime Control Grade
+    if (this.day === 1) {
+      this.policeMoney = (this.policeMoney || 0) + (cfg.monthlySalary ?? 1200);
+      const grade = this.stats.crimeGrade || 'B';
+      let credDelta = 0;
+      if (grade === 'S') credDelta = 5;
+      else if (grade === 'A') credDelta = 3;
+      else if (grade === 'B') credDelta = 1;
+      else if (grade === 'D') credDelta = -3;
+      else if (grade === 'F') credDelta = -6;
+      if (credDelta !== 0) {
+        this.policeCredibility = Math.max(0, Math.min(999, (this.policeCredibility || 0) + credDelta));
+      }
+    }
+  }
+
+  triggerInvestigationDiscovery(assignment, radius, effectiveness) {
+    const cfg = CONFIG.POLICE_CHIEF || {};
+    const ax = assignment.x;
+    const ay = assignment.y;
+    const alreadyQueuedCoord = (tx, ty, kind) =>
+      (this.policePendingCases || []).some(c => c.kind === kind && Math.hypot(c.x - tx, c.y - ty) <= 3);
+
+    if (!Array.isArray(this.policeRecentTemplates)) this.policeRecentTemplates = [];
+    const registerTemplate = (tplId) => {
+      if (!tplId) return;
+      this.policeRecentTemplates.unshift(tplId);
+      if (this.policeRecentTemplates.length > 6) this.policeRecentTemplates.length = 6;
+    };
+
+    // Check 1: Unexposed Corrupt Business within investigation radius
+    let corruptBizTile = null;
+    this.applyRadialEffect(ax, ay, radius, (nt) => {
+      if (corruptBizTile) return;
+      const b = nt.building;
+      if (b && b.category === 'zones' && b.ownedByPlayer && b.businessEthics === 'corrupt' && !b.exposedCorruptByPolice) {
+        if (!alreadyQueuedCoord(nt.x, nt.y, 'corrupt_business')) {
+          corruptBizTile = nt;
+        }
+      }
+    });
+
+    if (corruptBizTile && Math.random() < (0.48 + 0.32 * effectiveness)) {
+      const b = corruptBizTile.building;
+      const zName = CONFIG.ZONE_LEVELS[b.zoneType]?.[Math.max(1, b.level || 1)]?.name || 'Business';
+      const bribe = 6000 + (b.level || 1) * 2500;
+      const sq = this.formatSquare(corruptBizTile.x, corruptBizTile.y);
+      const puzzle = typeof window.buildPoliceInvestigationCase === 'function'
+        ? window.buildPoliceInvestigationCase('corrupt_business', {
+            sector: sq,
+            ownerName: this.businessmanName || 'Vance',
+            bizName: zName,
+            targetLabel: zName,
+            recentTemplateIds: this.policeRecentTemplates
+          })
+        : null;
+      if (puzzle) registerTemplate(puzzle.templateId);
+
+      const caseObj = {
+        id: `case_${this.policeNextId++}`,
+        assignmentId: assignment.id,
+        kind: 'corrupt_business',
+        title: puzzle ? puzzle.title : `Corrupt Business Probe: ${zName}`,
+        offenderLabel: zName,
+        x: corruptBizTile.x,
+        y: corruptBizTile.y,
+        maxUnlockedStage: 1,
+        status: 'awaiting_chief',
+        fieldProgress: 0,
+        stages: puzzle ? puzzle.stages : [],
+        stage4: puzzle ? puzzle.stage4 : { arrestSummary: '', bribeOfferFlavor: '' },
+        credibilityGain: 20,
+        bribeAmount: bribe,
+        credibilityPenaltyOnBribe: 8,
+        createdTick: this.tickCount
+      };
+      this.policePendingCases.push(caseObj);
+      this.addAlert(
+        `📋 NEW CASE (TAB 1/4 READY) at ${sq}: Detective opened "${caseObj.title}"! Open Case Files to review Clue #1.`,
+        'combo',
+        { x: corruptBizTile.x, y: corruptBizTile.y }
+      );
+      return;
+    }
+
+    // Check 2: Corrupt Mayor activity near City Hall or active corrupt schemes
+    const ch = this.findCityHall();
+    const distToHall = Math.hypot(ax - ch.x, ay - ch.y);
+    const activeCorruptCampaign = Object.keys(this.activeCampaignOptions || {}).some(id => {
+      if (!this.activeCampaignOptions[id]) return false;
+      const opt = this.getCampaignOptions().find(o => o.id === id);
+      return opt && opt.type === 'corrupt';
+    });
+    const mc = this.mayorCommunity || {};
+    const activeCorruptPolicy = Boolean(mc.permitFreeze || mc.antiBusinessFakeNews || mc.backroomDeal);
+    const mayorIsCorrupt = this.aiMayorAlignment === 'corrupt' || activeCorruptCampaign || activeCorruptPolicy;
+
+    if (mayorIsCorrupt && (distToHall <= 12 || Math.random() < 0.24) && !alreadyQueuedCoord(ch.x, ch.y, 'corrupt_mayor') && Math.random() < (0.38 + 0.30 * effectiveness)) {
+      const scheme = mc.backroomDeal
+        ? 'a secret Backroom Kickback Deal'
+        : mc.antiBusinessFakeNews
+          ? 'an Anti-Business Fake News smear campaign'
+          : mc.permitFreeze
+            ? 'an unlawful Permit Freeze'
+            : activeCorruptCampaign
+              ? 'corrupt municipal election slush spending'
+              : 'off-the-books City Hall payoffs';
+      const sq = this.formatSquare(ch.x, ch.y);
+      const puzzle = typeof window.buildPoliceInvestigationCase === 'function'
+        ? window.buildPoliceInvestigationCase('corrupt_mayor', {
+            sector: sq,
+            mayorName: this.mayorName || 'Charles',
+            scheme,
+            targetLabel: `Mayor ${this.mayorName || 'Charles'}`,
+            recentTemplateIds: this.policeRecentTemplates
+          })
+        : null;
+      if (puzzle) registerTemplate(puzzle.templateId);
+
+      const caseObj = {
+        id: `case_${this.policeNextId++}`,
+        assignmentId: assignment.id,
+        kind: 'corrupt_mayor',
+        title: puzzle ? puzzle.title : `City Hall Corruption Probe: Mayor ${this.mayorName || 'Charles'}`,
+        offenderLabel: `Mayor ${this.mayorName || 'Charles'}`,
+        x: ch.x,
+        y: ch.y,
+        maxUnlockedStage: 1,
+        status: 'awaiting_chief',
+        fieldProgress: 0,
+        stages: puzzle ? puzzle.stages : [],
+        stage4: puzzle ? puzzle.stage4 : { arrestSummary: '', bribeOfferFlavor: '' },
+        credibilityGain: 26,
+        bribeAmount: 10500,
+        credibilityPenaltyOnBribe: 10,
+        createdTick: this.tickCount
+      };
+      this.policePendingCases.push(caseObj);
+      this.addAlert(
+        `📋 CITY HALL CASE (TAB 1/4 READY): Detective opened "${caseObj.title}"! Open Case Files to review Clue #1.`,
+        'combo',
+        { x: ch.x, y: ch.y }
+      );
+      return;
+    }
+
+    // Check 3: Repeat Offender Syndicate Case -> 3-stage puzzle culminating in 2-Yr -20% Crime Circle (R=10) + Credibility OR Bribe!
+    const tile = this.getTile(ax, ay);
+    const localCrime = tile ? tile.crime : 25;
+    const sq = this.formatSquare(ax, ay);
+    const puzzle = typeof window.buildPoliceInvestigationCase === 'function'
+      ? window.buildPoliceInvestigationCase('repeat_offender', {
+          sector: sq,
+          recentTemplateIds: this.policeRecentTemplates
+        })
+      : null;
+    if (puzzle) registerTemplate(puzzle.templateId);
+
+    const bribeAmt = Math.round((4800 + localCrime * 85) / 100) * 100;
+    const caseObj = {
+      id: `case_${this.policeNextId++}`,
+      assignmentId: assignment.id,
+      kind: 'repeat_offender',
+      title: puzzle ? puzzle.title : `Repeat Offender Syndicate at ${sq}`,
+      offenderLabel: puzzle ? puzzle.offenderLabel : 'Repeat Offender Ring',
+      x: ax,
+      y: ay,
+      maxUnlockedStage: 1,
+      status: 'awaiting_chief',
+      fieldProgress: 0,
+      stages: puzzle ? puzzle.stages : [],
+      stage4: puzzle ? puzzle.stage4 : { arrestSummary: '', bribeOfferFlavor: '' },
+      credibilityGain: 22,
+      bribeAmount: bribeAmt,
+      credibilityPenaltyOnBribe: 7,
+      crimeReductionRadius: cfg.repeatOffenderRadius ?? 10,
+      crimeReductionPct: cfg.repeatOffenderCrimeReduction ?? 0.20,
+      durationDays: cfg.repeatOffenderDurationDays ?? 720,
+      createdTick: this.tickCount
+    };
+    this.policePendingCases.push(caseObj);
+    this.addAlert(
+      `📋 NEW CASE (TAB 1/4 READY) at ${sq}: Detective opened "${caseObj.title}"! Open Case Files to direct the investigation.`,
+      'combo',
+      { x: ax, y: ay }
+    );
+  }
+
+  // Submit the Chief's deductive order on Tab 1 (stageIndex 0), Tab 2 (1), or Tab 3 (2).
+  // Wrong choice immediately closes the case and returns the failure explanation!
+  submitPoliceCaseChoice(caseId, stageIndex, optionId) {
+    if (!Array.isArray(this.policePendingCases)) return { ok: false, reason: 'No active cases.' };
+    const idx = this.policePendingCases.findIndex(c => c.id === caseId);
+    if (idx === -1) return { ok: false, reason: 'Case not found.' };
+    const c = this.policePendingCases[idx];
+    if (c.status !== 'awaiting_chief') return { ok: false, reason: 'Detective is currently out in the field.' };
+    if ((stageIndex + 1) !== c.maxUnlockedStage) return { ok: false, reason: 'This stage has already been completed.' };
+    const stageObj = c.stages?.[stageIndex];
+    if (!stageObj) return { ok: false, reason: 'Stage data unavailable.' };
+    const opt = (stageObj.options || []).find(o => o.id === optionId);
+    if (!opt) return { ok: false, reason: 'Option not found.' };
+
+    stageObj.chosenOptionId = opt.id;
+    stageObj.chosenLabel = opt.label;
+
+    if (opt.ok) {
+      stageObj.outcome = 'success';
+      if (stageIndex < 2) {
+        c.status = 'field_work';
+        c.fieldProgress = 0;
+        this.addAlert(
+          `✓ ORDER ACCEPTED on "${c.title}" (Tab ${stageIndex + 1}/4): Detective heading back to the field for Tab ${stageIndex + 2}...`,
+          'info',
+          { x: c.x, y: c.y }
+        );
+        return { ok: true, failed: false, unlockedVerdict: false, caseObj: c };
+      } else {
+        // Stage 3 Final Strategy succeeded -> Unlock Tab 4 (Verdict) immediately as the focus!
+        c.maxUnlockedStage = 4;
+        c.status = 'awaiting_chief';
+        c.fieldProgress = 100;
+        this.addAlert(
+          `⚖ CASE CRACKED! "${c.title}" succeeded on Final Strategy — Tab 4 (Verdict) is ready for Arrest or Bribe!`,
+          'combo',
+          { x: c.x, y: c.y }
+        );
+        return { ok: true, failed: false, unlockedVerdict: true, caseObj: c };
+      }
+    }
+
+    // Wrong option -> Immediately close the case!
+    stageObj.outcome = 'fail';
+    stageObj.failReason = opt.failReason || 'The lead contradicted the evidence and the suspect slipped away.';
+    c.status = 'closed_failed';
+    this.policePendingCases.splice(idx, 1);
+
+    const credPenalty = stageIndex === 2 ? 4 : 2;
+    this.policeCredibility = Math.max(0, (this.policeCredibility || 0) - credPenalty);
+
+    if (stageIndex === 2) {
+      if (!Array.isArray(this.policeCrimeHeatZones)) this.policeCrimeHeatZones = [];
+      this.policeCrimeHeatZones.push({
+        id: `hz_${this.policeNextId++}`,
+        x: c.x,
+        y: c.y,
+        radius: 6,
+        delta: 10,
+        daysRemaining: CONFIG.POLICE_CHIEF?.failedStingHeatDays ?? 14,
+        label: `Blown Sting (${c.offenderLabel || 'Suspects'})`
+      });
+    }
+
+    if (!Array.isArray(this.policeIntelLog)) this.policeIntelLog = [];
+    this.policeIntelLog.unshift({
+      id: c.id,
+      kind: c.kind,
+      outcome: 'failed',
+      title: c.title,
+      summary: `Case closed on Tab ${stageIndex + 1}/4 (-${credPenalty} Cred${stageIndex === 2 ? ', +10% local heat for 14d' : ''}).`,
+      x: c.x,
+      y: c.y,
+      date: `${this.year}.${String(this.month).padStart(2, '0')}`
+    });
+    if (this.policeIntelLog.length > 24) this.policeIntelLog.length = 24;
+
+    this.addAlert(
+      `✕ CASE CLOSED (FAILED) on Tab ${stageIndex + 1} for "${c.title}": ${stageObj.failReason}`,
+      'warn',
+      { x: c.x, y: c.y }
+    );
+    this.recalculateAll();
+    return { ok: true, failed: true, stageIndex, failReason: stageObj.failReason, caseSnapshot: c };
+  }
+
+  resolvePoliceCase(caseId, choice = 'jail') {
+    if (!Array.isArray(this.policePendingCases)) return { ok: false, reason: 'No pending cases.' };
+    const idx = this.policePendingCases.findIndex(c => c.id === caseId);
+    if (idx === -1) return { ok: false, reason: 'Case not found.' };
+    const c = this.policePendingCases[idx];
+    if ((c.maxUnlockedStage || 1) < 4 && Array.isArray(c.stages) && c.stages.length > 0) {
+      return { ok: false, reason: 'Complete Tabs 1-3 before issuing a Tab 4 Verdict.' };
+    }
+    this.policePendingCases.splice(idx, 1);
+    if (!Array.isArray(this.policeIntelLog)) this.policeIntelLog = [];
+
+    if (choice === 'bribe') {
+      const amt = c.bribeAmount || 5000;
+      const pen = c.credibilityPenaltyOnBribe || 7;
+      this.policeMoney = (this.policeMoney || 0) + amt;
+      this.policeCredibility = Math.max(0, (this.policeCredibility || 0) - pen);
+      if (!Array.isArray(this.policeCrimeHeatZones)) this.policeCrimeHeatZones = [];
+      this.policeCrimeHeatZones.push({
+        id: `hz_${this.policeNextId++}`,
+        x: c.x,
+        y: c.y,
+        radius: 6,
+        delta: 8,
+        daysRemaining: CONFIG.POLICE_CHIEF?.bribeCrimeHeatDays ?? 21,
+        label: `Bribed Offenders (${c.offenderLabel || 'Syndicate'})`
+      });
+      this.policeIntelLog.unshift({
+        id: c.id,
+        kind: c.kind,
+        outcome: 'bribe',
+        title: c.title,
+        summary: `Took $${amt.toLocaleString()} bribe (-${pen} Cred; +8% local crime heat for 21d).`,
+        x: c.x,
+        y: c.y,
+        date: `${this.year}.${String(this.month).padStart(2, '0')}`
+      });
+      this.addAlert(
+        `💜 BRIBE ACCEPTED at ${this.formatSquare(c.x, c.y)}: Chief ${this.policeChiefName || 'Mercer'} pocketed +$${amt.toLocaleString()} (-${pen} Credibility, crime reduction forfeited & local crime emboldened).`,
+        'warn',
+        { x: c.x, y: c.y }
+      );
+    } else {
+      const cred = c.credibilityGain || 20;
+      this.policeCredibility = Math.min(999, (this.policeCredibility || 0) + cred);
+
+      if (c.kind === 'repeat_offender') {
+        if (!Array.isArray(this.policeSuppressionZones)) this.policeSuppressionZones = [];
+        this.policeSuppressionZones.push({
+          id: `sup_${this.policeNextId++}`,
+          x: c.x,
+          y: c.y,
+          radius: c.crimeReductionRadius || 10,
+          reductionPct: c.crimeReductionPct || 0.20,
+          daysRemaining: c.durationDays || 720,
+          label: c.offenderLabel || 'Repeat Offender'
+        });
+        this.policeIntelLog.unshift({
+          id: c.id,
+          kind: c.kind,
+          outcome: 'jail',
+          title: c.title,
+          summary: `Jailed! -20% Crime (10-sq radius, 2 yrs) & +${cred} Credibility.`,
+          x: c.x,
+          y: c.y,
+          date: `${this.year}.${String(this.month).padStart(2, '0')}`
+        });
+        this.addAlert(
+          `⚖ OFFENDER JAILED at ${this.formatSquare(c.x, c.y)}! -20% Crime in a 10-square radius for 2 years (+${cred} Credibility).`,
+          'info',
+          { x: c.x, y: c.y }
+        );
+      } else if (c.kind === 'corrupt_business') {
+        const t = this.getTile(c.x, c.y);
+        if (t && t.building) {
+          t.building.exposedCorruptByPolice = true;
+        }
+        this.policeIntelLog.unshift({
+          id: c.id,
+          kind: c.kind,
+          outcome: 'expose',
+          title: c.title,
+          summary: `Exposed & neutralized corrupt business crime (+${cred} Credibility).`,
+          x: c.x,
+          y: c.y,
+          date: `${this.year}.${String(this.month).padStart(2, '0')}`
+        });
+        this.addAlert(
+          `⚖ CORRUPT BUSINESS EXPOSED at ${this.formatSquare(c.x, c.y)}! Its illegal crime spillover is neutralized (+${cred} Credibility).`,
+          'info',
+          { x: c.x, y: c.y }
+        );
+      } else {
+        this.policeIntelLog.unshift({
+          id: c.id,
+          kind: c.kind,
+          outcome: 'expose',
+          title: c.title,
+          summary: `Indicted Mayor corruption scheme (+${cred} Credibility).`,
+          x: c.x,
+          y: c.y,
+          date: `${this.year}.${String(this.month).padStart(2, '0')}`
+        });
+        this.addAlert(
+          `⚖ MAYOR CORRUPTION DOSSIER FILED! Chief ${this.policeChiefName || 'Mercer'} gained +${cred} Credibility.`,
+          'info',
+          { x: c.x, y: c.y }
+        );
+      }
+    }
+
+    if (this.policeIntelLog.length > 24) this.policeIntelLog.length = 24;
+    this.recalculateAll();
+    return { ok: true, resolvedCase: c, choice };
   }
 
   clearMultiTileBuildingAt(x, y) {
@@ -1168,8 +2212,8 @@ class CityWorld {
             });
           }
 
-          // Owned Business Ethics Morale Effects:
-          // Good Commercial/Industrial improves city morale; Corrupt Commercial/Industrial harms worker morale
+          // Owned Business Ethics Morale & Crime Effects:
+          // Good Commercial/Industrial improves city morale; Corrupt Commercial/Industrial harms morale and boosts local crime!
           if (b.ownedByPlayer && b.level > 0) {
             const stdActive = Boolean(this.mayorCommunity?.enforceStandards && this.mayorCommunity?.enforceStandardsPaid);
             const ethicsDelta = b.businessEthics === 'corrupt'
@@ -1177,13 +2221,17 @@ class CityWorld {
               : (b.zoneType === 'comm' ? 14 : 12);
             this.applyRadialEffect(x, y, 6, (nt, falloff) => {
               nt.morale += ethicsDelta * falloff;
+              if (b.businessEthics === 'corrupt' && !b.exposedCorruptByPolice) {
+                nt.crime += 16 * falloff;
+              }
             });
           }
 
           if (b.level > 0) {
             const popFactor = b.pop / 100;
+            const policePressureMult = this.playerRole === 'police' ? 1.45 : 1.0;
             this.applyRadialEffect(x, y, 4, (nt, falloff) => {
-              nt.crime += popFactor * (b.zoneType === 'ind' ? 9 : 6) * falloff;
+              nt.crime += popFactor * (b.zoneType === 'ind' ? 9 : 6) * policePressureMult * falloff;
               if (this.isRoadSurface(nt)) {
                 const cap = CONFIG.TOOLS[nt.building.id]?.trafficCap || 100;
                 nt.traffic += (b.pop * 0.45 * falloff) * (100 / cap);
@@ -1230,10 +2278,14 @@ class CityWorld {
         }
 
         if (def.crimeReduction) {
-          const rad = def.radius || 8;
+          // When playing as Police Chief, Police Stations supply active officer staff & modest local base presence
+          // so active Patrols (85% for 1 week) and Jailed Repeat Offender Circles (-20% for 2 years) drive crime control!
+          const isChiefStation = this.playerRole === 'police' && b.id === 'police';
+          const rad = isChiefStation ? 4 : (def.radius || 8);
+          const red = isChiefStation ? 12 : def.crimeReduction;
           this.applyRadialEffect(cx, cy, rad, (nt, falloff) => {
-            nt.crime -= def.crimeReduction * falloff;
-            nt.morale += (def.crimeReduction * 0.18) * falloff;
+            nt.crime -= red * falloff;
+            nt.morale += (red * 0.18) * falloff;
           });
         }
 
@@ -1282,12 +2334,45 @@ class CityWorld {
       ? (infCfg.encourageDissent?.moraleDelta ?? -6)
       : 0;
 
+    // Apply Police Chief Temporary Crime Heat Zones (bribe blowback or blown Stage 3 stings)
+    if (Array.isArray(this.policeCrimeHeatZones) && this.policeCrimeHeatZones.length > 0) {
+      for (const hz of this.policeCrimeHeatZones) {
+        if ((hz.daysRemaining || 0) <= 0) continue;
+        this.applyRadialEffect(hz.x, hz.y, hz.radius || 6, (nt, falloff) => {
+          nt.crime += (hz.delta || 8) * falloff;
+        });
+      }
+    }
+
+    // Apply Police Chief Jailed Repeat Offender 2-Year Crime Reduction Circles (-20% crime, radius 10)
+    if (Array.isArray(this.policeSuppressionZones) && this.policeSuppressionZones.length > 0) {
+      for (const sz of this.policeSuppressionZones) {
+        if ((sz.daysRemaining || 0) <= 0) continue;
+        const pct = sz.reductionPct || 0.20;
+        this.applyRadialEffect(sz.x, sz.y, sz.radius || 10, (nt) => {
+          if (nt.crime > 0) {
+            nt.crime = nt.crime * (1 - pct);
+          }
+        });
+      }
+    }
+
+    // Apply Police Chief 1-Week Patrol Coverage (stops up to 85% of crime * distance effectiveness for 7 days after patrol!)
+    const patrolMap = this.policeTilePatrol || {};
+    const patrolRedMax = CONFIG.POLICE_CHIEF?.patrolCrimeReduction ?? 0.85;
+
     const taxPenalty = (this.taxRate - 9) * 2.5;
     for (let y = 0; y < this.size; y++) {
       for (let x = 0; x < this.size; x++) {
         const t = this.grid[y][x];
         t.pollution = Math.max(0, Math.min(100, Math.round(t.pollution)));
-        t.crime = Math.max(0, Math.min(100, Math.round(t.crime + policeEquipDelta + policeSlowdownDelta)));
+        let rawCrime = t.crime + policeEquipDelta + policeSlowdownDelta;
+        const pInfo = patrolMap[`${x},${y}`];
+        if (pInfo && pInfo.daysLeft > 0 && rawCrime > 0) {
+          const eff = Math.max(0.25, Math.min(1.0, pInfo.effectiveness || 1.0));
+          rawCrime = rawCrime * (1 - patrolRedMax * eff);
+        }
+        t.crime = Math.max(0, Math.min(100, Math.round(rawCrime)));
         t.traffic = Math.max(0, Math.min(100, Math.round(t.traffic)));
         t.health = Math.max(0, Math.min(100, Math.round(t.health - t.pollution * 0.25)));
 
@@ -1561,6 +2646,24 @@ class CityWorld {
     this.stats.avgMorale = zoneCount > 0 ? Math.round(moraleSum / zoneCount) : 85;
     this.stats.morale = this.stats.avgMorale;
     this.stats.avgCrime = zoneCount > 0 ? Math.round(crimeSum / zoneCount) : 4;
+    if (this.playerRole === 'police') {
+      let patrolEligible = 0;
+      let patrolCovered = 0;
+      const pMap = this.policeTilePatrol || {};
+      for (let py = 0; py < this.size; py++) {
+        for (let px = 0; px < this.size; px++) {
+          const pt = this.grid[py][px];
+          if (pt.building && (this.isRoadSurface(pt) || pt.building.category === 'zones')) {
+            patrolEligible++;
+            const pe = pMap[`${px},${py}`];
+            if (pe && pe.daysLeft > 0) patrolCovered++;
+          }
+        }
+      }
+      this.stats.patrolCoveragePct = patrolEligible > 0 ? Math.round((patrolCovered / patrolEligible) * 100) : 0;
+      const ac = this.stats.avgCrime;
+      this.stats.crimeGrade = ac <= 10 ? 'S' : (ac <= 18 ? 'A' : (ac <= 28 ? 'B' : (ac <= 40 ? 'C' : (ac <= 55 ? 'D' : 'F'))));
+    }
     this.stats.avgHealth = zoneCount > 0 ? Math.round(healthSum / zoneCount) : 75;
     this.stats.avgTraffic = roadCount > 0 ? Math.round(trafficSum / roadCount) : 0;
     this.stats.waterCoverage = zoneCount > 0 ? Math.round((wateredZoneCount / zoneCount) * 100) : 100;
@@ -1919,7 +3022,7 @@ class CityWorld {
   // 2. Support Mayor actions: capped at up to 3% policy shift if opposite alignment, compounding toward 0% tax / 50% subsidy if aligned
   // 3. Oppose Mayor actions: nudges AI Mayor to retaliate with higher Corporate Tax / lower Business Subsidy
   updateAIMayorSubsidies() {
-    if (this.playerRole !== 'businessman') return;
+    if (this.playerRole === 'mayor') return;
     const { ownedCount } = this.businessStats || {};
     const { relation, alignmentMatch } = this.getBusinessMayorAlignmentStatus();
     const inf = this.bmInfluence || {};
@@ -2089,7 +3192,7 @@ class CityWorld {
   }
 
   stepAIBusinessman() {
-    if (this.playerRole !== 'mayor') return;
+    if (this.playerRole === 'businessman') return;
     if (!this.bmInfluence) this.bmInfluence = this.createDefaultBMInfluence();
     const bmIsGood = this.aiBusinessmanAlignment !== 'corrupt';
     const preferredEthics = bmIsGood ? 'good' : 'corrupt';
@@ -2184,7 +3287,7 @@ class CityWorld {
   }
 
   stepAIBusinessmanInfluence() {
-    if (this.playerRole !== 'mayor') return;
+    if (this.playerRole === 'businessman') return;
     if (!this.bmInfluence) this.bmInfluence = this.createDefaultBMInfluence();
 
     const bs = this.businessStats || {};
@@ -2318,7 +3421,7 @@ class CityWorld {
   // - Builds Water Pumping Stations near water, Power Plants (clean Wind/Solar/Nuclear for Good; Coal for Corrupt),
   //   and connects all buildings with Underground Power Conduits (`powerline_under`) and Underground Water Pipes (`water_pipe`)
   stepAIMayor() {
-    if (this.playerRole !== 'businessman') return;
+    if (this.playerRole === 'mayor') return;
 
     if (!Array.isArray(this.aiBuildQueue)) this.aiBuildQueue = [];
     if (typeof this.aiBlocksBuilt !== 'number') this.aiBlocksBuilt = 0;
@@ -3544,6 +4647,10 @@ class CityWorld {
       this.stepAIMayor();
     } else if (this.playerRole === 'mayor') {
       this.stepAIBusinessman();
+    } else if (this.playerRole === 'police') {
+      this.stepAIMayor();
+      this.stepAIBusinessman();
+      this.stepPoliceChiefOperations();
     }
 
     this.recalculateAll();
@@ -4283,7 +5390,7 @@ class CityWorld {
 
   // AI Mayor autonomously uses Commerce counter-actions when playing as Business Man
   stepAIMayorCommunityCounterActions(mayorIsGood, underSabotage) {
-    if (this.playerRole !== 'businessman') return;
+    if (this.playerRole === 'mayor') return;
     if (!this.mayorCommunity) this.mayorCommunity = this.createDefaultMayorCommunity();
     const bs = this.businessStats || {};
     const hasCorruptBiz = (bs.corruptCount || 0) > 0;
@@ -5137,6 +6244,17 @@ class CityWorld {
       playerRole: this.playerRole || 'mayor',
       businessmanName: this.businessmanName || 'Vance',
       businessMoney: this.businessMoney ?? (CONFIG.BUSINESS_STARTING_CASH || 20000),
+      policeChiefName: this.policeChiefName || 'Mercer',
+      policeMoney: this.policeMoney ?? (CONFIG.POLICE_CHIEF?.startingFunds ?? 5000),
+      policeCredibility: this.policeCredibility ?? (CONFIG.POLICE_CHIEF?.startingCredibility ?? 50),
+      policeAssignments: Array.isArray(this.policeAssignments) ? this.policeAssignments : [],
+      policeSuppressionZones: Array.isArray(this.policeSuppressionZones) ? this.policeSuppressionZones : [],
+      policeCrimeHeatZones: Array.isArray(this.policeCrimeHeatZones) ? this.policeCrimeHeatZones : [],
+      policePendingCases: Array.isArray(this.policePendingCases) ? this.policePendingCases : [],
+      policeIntelLog: Array.isArray(this.policeIntelLog) ? this.policeIntelLog : [],
+      policeTilePatrol: this.policeTilePatrol || {},
+      policeRecentTemplates: Array.isArray(this.policeRecentTemplates) ? this.policeRecentTemplates : [],
+      policeNextId: this.policeNextId || 1,
       aiMayorAlignment: this.aiMayorAlignment || 'good',
       aiBusinessmanAlignment: this.aiBusinessmanAlignment || 'good',
       aiBusinessmanStance: this.aiBusinessmanStance || 'neutral',
@@ -5186,6 +6304,17 @@ class CityWorld {
     this.playerRole = data.playerRole || 'mayor';
     this.businessmanName = data.businessmanName || 'Vance';
     this.businessMoney = data.businessMoney ?? (CONFIG.BUSINESS_STARTING_CASH || 20000);
+    this.policeChiefName = data.policeChiefName || 'Mercer';
+    this.policeMoney = data.policeMoney ?? (CONFIG.POLICE_CHIEF?.startingFunds ?? 5000);
+    this.policeCredibility = data.policeCredibility ?? (CONFIG.POLICE_CHIEF?.startingCredibility ?? 50);
+    this.policeAssignments = Array.isArray(data.policeAssignments) ? data.policeAssignments : [];
+    this.policeSuppressionZones = Array.isArray(data.policeSuppressionZones) ? data.policeSuppressionZones : [];
+    this.policeCrimeHeatZones = Array.isArray(data.policeCrimeHeatZones) ? data.policeCrimeHeatZones : [];
+    this.policePendingCases = Array.isArray(data.policePendingCases) ? data.policePendingCases : [];
+    this.policeIntelLog = Array.isArray(data.policeIntelLog) ? data.policeIntelLog : [];
+    this.policeTilePatrol = data.policeTilePatrol || {};
+    this.policeRecentTemplates = Array.isArray(data.policeRecentTemplates) ? data.policeRecentTemplates : [];
+    this.policeNextId = data.policeNextId || 1;
     this.aiMayorAlignment = data.aiMayorAlignment || 'good';
     this.aiBusinessmanAlignment = data.aiBusinessmanAlignment || (Math.random() < 0.5 ? 'good' : 'corrupt');
     this.aiBusinessmanStance = data.aiBusinessmanStance || 'neutral';

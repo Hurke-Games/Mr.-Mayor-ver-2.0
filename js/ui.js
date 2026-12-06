@@ -16,6 +16,10 @@ class GameUI {
     this.panStart = { x: 0, y: 0 };
     this.camStart = { x: 0, y: 0 };
     this.dragStartGrid = null;
+    this.policeClickMode = 'popup'; // 'popup' | 'patrol' | 'investigate'
+    this.activePoliceDispatchTile = null;
+    this.activePoliceCaseId = null;
+    this.activePoliceCaseTab = 1;
 
     this.streetView.onOpenCityMap = () => {
       this.setGameMode('map');
@@ -38,6 +42,8 @@ class GameUI {
     this.streetView.onExitToStreet = () => {
       if (this.world.playerRole === 'businessman') {
         this.streetView.syncFromHomeResidence();
+      } else if (this.world.playerRole === 'police') {
+        this.streetView.syncFromPoliceHQ();
       } else {
         this.streetView.syncFromCityHall();
       }
@@ -47,6 +53,7 @@ class GameUI {
     this.bindStartMenu();
     this.bindHUD();
     this.bindStreetHUD();
+    this.bindPoliceControls();
     this.bindCanvasEvents();
     this.renderToolbarCategories();
     this.renderToolButtons();
@@ -60,6 +67,7 @@ class GameUI {
     const isStreet = mode === 'street';
     const isIndoor = mode === 'indoor';
     const isBM = this.world.playerRole === 'businessman';
+    const isPolice = this.world.playerRole === 'police';
     this.streetView.active = isStreet || isIndoor;
     this.streetView.indoorLocation = isIndoor ? (isBM ? 'business_home' : 'mayor_office') : null;
 
@@ -74,14 +82,19 @@ class GameUI {
     const bottomDock = document.getElementById('bottom-dock');
     const mayorFiscalCard = document.getElementById('mayor-fiscal-card');
     const bmMapCard = document.getElementById('business-map-summary-card');
+    const policeMapCard = document.getElementById('police-map-command-card');
     const btnExitHall = document.getElementById('btn-exit-city-hall');
     const mayorTopStats = document.getElementById('mayor-top-hud-stats');
     const bmTopStats = document.getElementById('bm-top-hud-stats');
+    const policeTopStats = document.getElementById('police-top-hud-stats');
     const mayorTopPower = document.getElementById('mayor-top-hud-power');
     const mayorTopWater = document.getElementById('mayor-top-hud-water');
     const mayorRciCard = document.getElementById('mayor-rci-card');
     const hoverPopup = document.getElementById('hover-square-popup');
     if (hoverPopup) hoverPopup.classList.add('hidden');
+    if (isStreet || isIndoor || !isPolice) {
+      this.cancelPoliceBeatDraft(false);
+    }
 
     if (isIndoor) {
       streetLayer.classList.remove('hidden');
@@ -131,12 +144,21 @@ class GameUI {
       if (btnIndoorExitStreet) btnIndoorExitStreet.classList.add('hidden');
       if (btnStreetEnterHall) btnStreetEnterHall.classList.toggle('hidden', isBM);
       if (streetControlsHint) {
-        streetControlsHint.innerHTML = `
-          <span><strong>[A / D]</strong> Walk Street</span>
-          <span><strong>[W / S / Click]</strong> Cross at Crosswalk</span>
-          <span><strong>[E]</strong> Enter Building</span>
-          <span><strong>[Q / R]</strong> Turn 90° Corner</span>
-        `;
+        if (isPolice) {
+          streetControlsHint.innerHTML = `
+            <span><strong>[A / D]</strong> Patrol Street</span>
+            <span><strong>[W / S / Click]</strong> Crosswalk</span>
+            <span><strong>[E]</strong> Precinct / Crime Map</span>
+            <span><strong>[Q / R]</strong> Turn 90° Corner</span>
+          `;
+        } else {
+          streetControlsHint.innerHTML = `
+            <span><strong>[A / D]</strong> Walk Street</span>
+            <span><strong>[W / S / Click]</strong> Cross at Crosswalk</span>
+            <span><strong>[E]</strong> Enter Building</span>
+            <span><strong>[Q / R]</strong> Turn 90° Corner</span>
+          `;
+        }
       }
       this.streetView.mayorFrame = 'R';
       this.streetView.mayorLastDir = 'R';
@@ -152,7 +174,24 @@ class GameUI {
     } else {
       streetLayer.classList.add('hidden');
       mapLayer.classList.remove('hidden');
-      if (isBM) {
+      if (isPolice) {
+        if (bottomDock) bottomDock.classList.add('hidden');
+        if (mayorFiscalCard) mayorFiscalCard.classList.add('hidden');
+        if (mayorTopStats) mayorTopStats.classList.add('hidden');
+        if (mayorTopPower) mayorTopPower.classList.add('hidden');
+        if (mayorTopWater) mayorTopWater.classList.add('hidden');
+        if (mayorRciCard) mayorRciCard.classList.add('hidden');
+        if (bmTopStats) bmTopStats.classList.add('hidden');
+        if (bmMapCard) bmMapCard.classList.add('hidden');
+        if (policeTopStats) policeTopStats.classList.remove('hidden');
+        if (policeMapCard) policeMapCard.classList.remove('hidden');
+        if (btnExitHall) btnExitHall.textContent = '🚶 PATROL STREETS (WALK)';
+        this.renderer.activeTool = null;
+        const validPolIds = (CONFIG.POLICE_OVERLAYS || []).map(o => o.id);
+        if (!validPolIds.includes(this.renderer.activeOverlay)) {
+          this.renderer.activeOverlay = 'crime';
+        }
+      } else if (isBM) {
         if (bottomDock) bottomDock.classList.add('hidden');
         if (mayorFiscalCard) mayorFiscalCard.classList.add('hidden');
         if (mayorTopStats) mayorTopStats.classList.add('hidden');
@@ -161,6 +200,8 @@ class GameUI {
         if (mayorRciCard) mayorRciCard.classList.add('hidden');
         if (bmTopStats) bmTopStats.classList.remove('hidden');
         if (bmMapCard) bmMapCard.classList.remove('hidden');
+        if (policeTopStats) policeTopStats.classList.add('hidden');
+        if (policeMapCard) policeMapCard.classList.add('hidden');
         if (btnExitHall) btnExitHall.textContent = '🏠 RETURN HOME';
         this.renderer.activeTool = null;
         const validBmIds = (CONFIG.BUSINESS_OVERLAYS || []).map(o => o.id);
@@ -176,6 +217,8 @@ class GameUI {
         if (mayorRciCard) mayorRciCard.classList.remove('hidden');
         if (bmTopStats) bmTopStats.classList.add('hidden');
         if (bmMapCard) bmMapCard.classList.add('hidden');
+        if (policeTopStats) policeTopStats.classList.add('hidden');
+        if (policeMapCard) policeMapCard.classList.add('hidden');
         if (btnExitHall) btnExitHall.textContent = "🏛 MAYOR'S OFFICE";
         this.renderer.activeTool = this.activeTool;
         const validMayorIds = (CONFIG.OVERLAYS || []).map(o => o.id);
@@ -210,12 +253,14 @@ class GameUI {
       });
     }
 
-    // Enter City Hall (Mayor's Office for Mayor / Business Home for Business Man)
+    // Enter City Hall (Mayor's Office for Mayor / Crime Command Map for Police Chief / Business Home for Business Man)
     const btnHall = document.getElementById('btn-street-enter-hall');
     if (btnHall) {
       btnHall.addEventListener('click', () => {
         window.cyberAudio.playUpgrade();
-        if (this.world.playerRole === 'mayor') {
+        if (this.world.playerRole === 'police') {
+          this.setGameMode('map');
+        } else if (this.world.playerRole === 'mayor') {
           this.streetView.indoorMayorX = 0.62;
           this.streetView.indoorSpawnDir = 'L';
           this.setGameMode('indoor');
@@ -234,6 +279,8 @@ class GameUI {
         window.cyberAudio.playUpgrade();
         if (this.world.playerRole === 'businessman') {
           this.streetView.syncFromHomeResidence();
+        } else if (this.world.playerRole === 'police') {
+          this.streetView.syncFromPoliceHQ();
         } else {
           this.streetView.syncFromCityHall();
         }
@@ -273,14 +320,19 @@ class GameUI {
       });
     }
 
-    // Exit City Map (for Mayor: goes into Indoor Mayor's Office; for Business Man: goes into Indoor Business Home at Left Door)
+    // Exit City Map (for Police Chief: patrol streets from Precinct HQ; for Mayor/Business Man: return indoors)
     const btnExitHall = document.getElementById('btn-exit-city-hall');
     if (btnExitHall) {
       btnExitHall.addEventListener('click', () => {
         window.cyberAudio.playUpgrade();
-        this.streetView.indoorMayorX = 0.22;
-        this.streetView.indoorSpawnDir = 'R';
-        this.setGameMode('indoor');
+        if (this.world.playerRole === 'police') {
+          this.streetView.syncFromPoliceHQ();
+          this.setGameMode('street');
+        } else {
+          this.streetView.indoorMayorX = 0.22;
+          this.streetView.indoorSpawnDir = 'R';
+          this.setGameMode('indoor');
+        }
       });
     }
 
@@ -358,6 +410,11 @@ class GameUI {
     const btnHammer = document.getElementById('btn-street-hammer');
     if (btnHammer) {
       btnHammer.addEventListener('click', () => {
+        if (this.world.playerRole === 'police') {
+          window.cyberAudio.playClick();
+          this.setGameMode('map');
+          return;
+        }
         // Quick-build or upgrade the lot in front of Mayor Charles!
         const slotIndex = Math.round(this.streetView.mayorX / this.streetView.slotWidth);
         const slot = this.streetView.slots.find(s => s.slotIndex === slotIndex);
@@ -404,7 +461,9 @@ class GameUI {
     if (btnWrench) {
       btnWrench.addEventListener('click', () => {
         window.cyberAudio.playClick();
-        if (this.world.playerRole === 'mayor') {
+        if (this.world.playerRole === 'police') {
+          this.setGameMode('map');
+        } else if (this.world.playerRole === 'mayor') {
           this.streetView.indoorMayorX = 0.62;
           this.streetView.indoorSpawnDir = 'L';
           this.setGameMode('indoor');
@@ -443,12 +502,18 @@ class GameUI {
     const selectAiBm = document.getElementById('select-ai-bm-type');
     const inputBmName = document.getElementById('input-businessman-name');
     const selectAiMayor = document.getElementById('select-ai-mayor-type');
+    const inputPoliceName = document.getElementById('input-police-name');
+    const startPoliceTitle = document.getElementById('start-police-title');
+    const selectPoliceAiMayor = document.getElementById('select-police-ai-mayor');
+    const selectPoliceAiBm = document.getElementById('select-police-ai-bm');
     const startMenuTitle = document.getElementById('start-menu-title');
     const btnStartStreetShowcase = document.getElementById('btn-start-street-showcase');
     const btnStartNew = document.getElementById('btn-start-new');
     const btnStartShowcase = document.getElementById('btn-start-showcase');
     const btnStartBmShowcase = document.getElementById('btn-start-bm-showcase');
     const btnStartBmNew = document.getElementById('btn-start-bm-new');
+    const btnStartPoliceShowcase = document.getElementById('btn-start-police-showcase');
+    const btnStartPoliceNew = document.getElementById('btn-start-police-new');
     const btnOpenLoad = document.getElementById('btn-open-load');
     const btnSoundToggle = document.getElementById('btn-sound-toggle');
     const btnScenarios = document.getElementById('btn-scenarios');
@@ -505,9 +570,31 @@ class GameUI {
       this.world.previousPlayerBusinessState = null;
     };
 
+    const applyPoliceName = () => {
+      const rawPol = inputPoliceName ? inputPoliceName.value.trim() : '';
+      const pName = rawPol || 'Mercer';
+      this.world.policeChiefName = pName;
+      if (startPoliceTitle) startPoliceTitle.textContent = `CHIEF ${pName.toUpperCase()}`;
+    };
+
+    const applyPoliceSetup = () => {
+      applyPoliceName();
+      this.world.mayorName = (inputMayorName && inputMayorName.value.trim()) ? inputMayorName.value.trim() : 'Charles';
+      this.world.businessmanName = (inputAiBmName && inputAiBmName.value.trim()) ? inputAiBmName.value.trim() : 'Vance';
+      this.world.aiMayorAlignment = resolveAlignment(selectPoliceAiMayor ? selectPoliceAiMayor.value : 'random');
+      this.world.aiBusinessmanAlignment = resolveAlignment(selectPoliceAiBm ? selectPoliceAiBm.value : 'random');
+      this.world.aiBusinessmanStance = 'neutral';
+      this.world.aiBusinessmanActivity = 'Scouting Properties';
+      this.world.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 30000;
+    };
+
     if (inputMayorName) {
       inputMayorName.addEventListener('input', applyMayorName);
       inputMayorName.addEventListener('change', applyMayorName);
+    }
+    if (inputPoliceName) {
+      inputPoliceName.addEventListener('input', applyPoliceName);
+      inputPoliceName.addEventListener('change', applyPoliceName);
     }
 
     const updateSoundBtnText = () => {
@@ -644,6 +731,70 @@ class GameUI {
       });
     }
 
+    // Start as Police Chief in Showcase Metropolis (Starts at Police Station closest to City Hall)
+    if (btnStartPoliceShowcase) {
+      btnStartPoliceShowcase.addEventListener('click', () => {
+        this.world.resetCampaignState();
+        this.world.loadShowcaseMetropolis();
+        applyPoliceSetup();
+        this.world.playerRole = 'police';
+        this.world.resetPoliceChiefState();
+        this.world.recalculateAll();
+        this.entities.reset();
+        const hq = this.world.findPoliceChiefHQ();
+        if (hq) this.renderer.centerCameraOn(hq.cx, hq.cy);
+        this.streetView.syncFromPoliceHQ();
+        this.setGameMode('street');
+        window.cyberAudio.playUpgrade();
+        window.cyberAudio.startAmbient();
+        startModal.classList.add('hidden');
+        this.world.addAlert(
+          `Chief ${this.world.policeChiefName} on duty at Precinct HQ! Press [E] at the Police Station or click "🛡 CRIME MAP" to assign Patrols & Detectives while AI Mayor ${this.world.mayorName} & AI Executive ${this.world.businessmanName} run Metrovale.`,
+          'combo'
+        );
+        this.updateHUD();
+      });
+    }
+
+    // Start as Police Chief in New Developing City (Starter Police Station between City Hall & Windmill; Dual Active AIs!)
+    if (btnStartPoliceNew) {
+      btnStartPoliceNew.addEventListener('click', () => {
+        this.world.resetCampaignState();
+        this.world.initGrid();
+        this.world.generateTerrain();
+        this.world.placeStarterCityHall();
+        applyPoliceSetup();
+        this.world.playerRole = 'police';
+        this.world.money = 12000;
+        this.world.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 30000;
+        this.world.taxRate = CONFIG.DEFAULT_TAX_RATE;
+        this.world.corpTaxRate = CONFIG.DEFAULT_CORP_TAX_RATE ?? 5;
+        this.world.businessSubsidy = 0;
+        this.world.cityName = 'METROVALE';
+        this.world.year = 2088;
+        this.world.month = 1;
+        this.world.day = 1;
+        this.world.rings = [];
+        this.world.resetPoliceChiefState();
+        this.world.stepAIMayor();
+        this.world.stepAIBusinessman();
+        this.world.recalculateAll();
+        this.entities.reset();
+        const hq = this.world.findPoliceChiefHQ();
+        if (hq) this.renderer.centerCameraOn(hq.cx, hq.cy);
+        this.streetView.syncFromPoliceHQ();
+        this.setGameMode('street');
+        window.cyberAudio.playUpgrade();
+        window.cyberAudio.startAmbient();
+        startModal.classList.add('hidden');
+        this.world.addAlert(
+          `Chief ${this.world.policeChiefName} stationed at Precinct HQ! Both AI Mayor ${this.world.mayorName} (${this.world.aiMayorAlignment.toUpperCase()}) & AI Business Man ${this.world.businessmanName} (${this.world.aiBusinessmanAlignment.toUpperCase()}) are actively playing!`,
+          'info'
+        );
+        this.updateHUD();
+      });
+    }
+
     btnOpenLoad.addEventListener('click', () => {
       window.cyberAudio.playClick();
       this.openSaveLoadModal('load');
@@ -659,11 +810,16 @@ class GameUI {
     const btnPauseContinue = document.getElementById('btn-pause-continue');
     const btnPauseSave = document.getElementById('btn-pause-save');
     const btnPauseOptions = document.getElementById('btn-pause-options');
+    const btnStartOptions = document.getElementById('btn-start-options');
     const btnPauseQuit = document.getElementById('btn-pause-quit');
     const btnOptSound = document.getElementById('btn-opt-sound');
     const btnOptMoonwalk = document.getElementById('btn-opt-moonwalk');
+    const btnOptLightNight = document.getElementById('btn-opt-light-night');
+    const btnOptLightDay = document.getElementById('btn-opt-light-day');
+    const btnOptLightCycle = document.getElementById('btn-opt-light-cycle');
     const btnCloseOptions = document.getElementById('btn-close-options');
     let savedSpeedBeforePause = null;
+    let optionsReturnTarget = 'pause'; // 'pause' | 'start'
 
     const syncOptionsModalButtons = () => {
       updateSoundBtnText();
@@ -672,7 +828,25 @@ class GameUI {
         btnOptMoonwalk.textContent = `🚶 MOONWALK MODE: ${isMoon ? 'ON' : 'OFF'}`;
         btnOptMoonwalk.classList.toggle('active-neon', isMoon);
       }
+      const lm = this.streetView.lightingMode || 'night';
+      if (btnOptLightNight) {
+        btnOptLightNight.classList.toggle('active-neon', lm === 'night');
+        btnOptLightNight.classList.toggle('primary', lm === 'night');
+      }
+      if (btnOptLightDay) {
+        btnOptLightDay.classList.toggle('active-neon', lm === 'day');
+        btnOptLightDay.classList.toggle('primary', lm === 'day');
+      }
+      if (btnOptLightCycle) {
+        btnOptLightCycle.classList.toggle('active-neon', lm === 'cycle');
+        btnOptLightCycle.classList.toggle('primary', lm === 'cycle');
+      }
+      if (btnStartOptions) {
+        const lmLabel = lm === 'day' ? 'DAY MODE' : (lm === 'cycle' ? 'DAY/NIGHT CYCLE' : 'NIGHT MODE');
+        btnStartOptions.textContent = `⚙ OPTIONS [${lmLabel}]`;
+      }
     };
+    syncOptionsModalButtons();
 
     const resumeFromPauseMenu = () => {
       if (pauseModal) pauseModal.classList.add('hidden');
@@ -695,7 +869,9 @@ class GameUI {
         this.syncSpeedButtons();
         const sub = document.getElementById('pause-menu-subtitle');
         if (sub) {
-          const roleLabel = this.world.playerRole === 'businessman' ? 'BUSINESS MAN' : 'MAYOR';
+          const roleLabel = this.world.playerRole === 'police'
+            ? 'POLICE CHIEF'
+            : (this.world.playerRole === 'businessman' ? 'BUSINESS MAN' : 'MAYOR');
           sub.textContent = `${(this.world.cityName || 'METROVALE').toUpperCase()} • ${roleLabel}`;
         }
         pauseModal.classList.remove('hidden');
@@ -725,7 +901,18 @@ class GameUI {
     if (btnPauseOptions) {
       btnPauseOptions.addEventListener('click', () => {
         window.cyberAudio.playClick();
+        optionsReturnTarget = 'pause';
         if (pauseModal) pauseModal.classList.add('hidden');
+        syncOptionsModalButtons();
+        if (optionsModal) optionsModal.classList.remove('hidden');
+      });
+    }
+
+    if (btnStartOptions) {
+      btnStartOptions.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        optionsReturnTarget = 'start';
+        if (startModal) startModal.classList.add('hidden');
         syncOptionsModalButtons();
         if (optionsModal) optionsModal.classList.remove('hidden');
       });
@@ -737,7 +924,32 @@ class GameUI {
         if (pauseModal) pauseModal.classList.add('hidden');
         if (optionsModal) optionsModal.classList.add('hidden');
         savedSpeedBeforePause = null;
+        syncOptionsModalButtons();
         startModal.classList.remove('hidden');
+      });
+    }
+
+    if (btnOptLightNight) {
+      btnOptLightNight.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        this.streetView.setLightingMode('night');
+        syncOptionsModalButtons();
+      });
+    }
+
+    if (btnOptLightDay) {
+      btnOptLightDay.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        this.streetView.setLightingMode('day');
+        syncOptionsModalButtons();
+      });
+    }
+
+    if (btnOptLightCycle) {
+      btnOptLightCycle.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        this.streetView.setLightingMode('cycle');
+        syncOptionsModalButtons();
       });
     }
 
@@ -762,7 +974,11 @@ class GameUI {
       btnCloseOptions.addEventListener('click', () => {
         window.cyberAudio.playClick();
         if (optionsModal) optionsModal.classList.add('hidden');
-        if (pauseModal) pauseModal.classList.remove('hidden');
+        if (optionsReturnTarget === 'start') {
+          if (startModal) startModal.classList.remove('hidden');
+        } else {
+          if (pauseModal) pauseModal.classList.remove('hidden');
+        }
       });
     }
 
@@ -872,8 +1088,21 @@ class GameUI {
             if (inputMayorName) inputMayorName.value = this.world.mayorName || 'Charles';
             const startMenuTitle = document.getElementById('start-menu-title');
             if (startMenuTitle) startMenuTitle.textContent = `MAYOR ${(this.world.mayorName || 'Charles').toUpperCase()}`;
+            const inputPoliceName = document.getElementById('input-police-name');
+            if (inputPoliceName) inputPoliceName.value = this.world.policeChiefName || 'Mercer';
+            const startPoliceTitle = document.getElementById('start-police-title');
+            if (startPoliceTitle) startPoliceTitle.textContent = `CHIEF ${(this.world.policeChiefName || 'Mercer').toUpperCase()}`;
             this.entities.reset();
-            this.streetView.syncFromCityHall();
+            if (this.world.playerRole === 'police') {
+              this.streetView.syncFromPoliceHQ();
+              this.setGameMode('street');
+            } else if (this.world.playerRole === 'businessman') {
+              this.streetView.syncFromHomeResidence();
+              this.setGameMode('street');
+            } else {
+              this.streetView.syncFromCityHall();
+              this.setGameMode(this.mode === 'map' ? 'map' : 'street');
+            }
             window.cyberAudio.playUpgrade();
             window.cyberAudio.startAmbient();
             modal.classList.add('hidden');
@@ -1050,6 +1279,9 @@ class GameUI {
   }
 
   getActiveOverlayList() {
+    if (this.world.playerRole === 'police' && CONFIG.POLICE_OVERLAYS) {
+      return CONFIG.POLICE_OVERLAYS;
+    }
     if (this.world.playerRole === 'businessman' && CONFIG.BUSINESS_OVERLAYS) {
       return CONFIG.BUSINESS_OVERLAYS;
     }
@@ -1131,6 +1363,41 @@ class GameUI {
         this.renderer.selectedTile = { x: g.x, y: g.y };
         this.updateInspector(tile);
 
+        // Police Chief on the 2D Crime Command Map:
+        if (this.world.playerRole === 'police') {
+          // 1. If in Station-to-Station Patrol Beat Plotter mode, handle station & road waypoint clicks!
+          if (this.policeClickMode === 'patrol' || this.renderer.policePlotMode) {
+            this.handlePoliceBeatClick(g.x, g.y);
+            return;
+          }
+          // 2. Clicking a Detective Report Ready beacon opens that case directly to its newest unlocked tab!
+          const hitCase = (this.world.policePendingCases || []).find(
+            c => c.status === 'awaiting_chief' && Math.hypot(c.x - g.x, c.y - g.y) <= 1.8
+          );
+          if (hitCase) {
+            window.cyberAudio.playUpgrade();
+            this.openPoliceCaseModal(hitCase.id);
+            return;
+          }
+          // 3. Quick-assign Detective mode
+          if (this.policeClickMode === 'investigate') {
+            const res = this.world.assignPoliceOfficer(g.x, g.y, 'investigate');
+            if (res.ok) {
+              window.cyberAudio.playPlace();
+            } else {
+              window.cyberAudio.playError();
+              this.world.addAlert(res.reason || 'Unable to assign detective.', 'warn', { x: g.x, y: g.y });
+            }
+            this.updateHUD();
+            this.updateInspector(tile);
+            return;
+          }
+          // 4. Clicking any Police Station in Inspect mode offers quick Dispatch (or Plot Beat)
+          window.cyberAudio.playClick();
+          this.openPoliceDispatchModal(tile);
+          return;
+        }
+
         // Business Man on the 2D Real Estate Map: single-clicking any Commercial or Industrial property pops up the Buy/Manage Menu immediately!
         if (this.world.playerRole === 'businessman') {
           window.cyberAudio.playClick();
@@ -1180,9 +1447,21 @@ class GameUI {
       const isOverCanvas = e.target === canvas;
       if (this.world.getTile(g.x, g.y)) {
         this.renderer.hoverTile = { x: g.x, y: g.y };
+        if (this.world.playerRole === 'police' && this.renderer.policePlotMode) {
+          this.updatePoliceBeatHover(g.x, g.y);
+        }
         if (hoverPopup && isOverCanvas) {
-          hoverPopup.textContent = this.world.formatSquare(g.x, g.y);
-          hoverPopup.style.left = `${Math.min(window.innerWidth - 80, e.clientX + 14)}px`;
+          const sqStr = this.world.formatSquare(g.x, g.y);
+          if (this.world.playerRole === 'police') {
+            const ht = this.world.getTile(g.x, g.y);
+            const effInfo = this.world.getPoliceDistanceEffectiveness(g.x, g.y);
+            const effPct = Math.round(effInfo.effectiveness * 100);
+            hoverPopup.textContent = `${sqStr} • ${effPct}% EFF • ${ht ? ht.crime : 0}% CRIME`;
+            hoverPopup.style.left = `${Math.min(window.innerWidth - 220, e.clientX + 14)}px`;
+          } else {
+            hoverPopup.textContent = sqStr;
+            hoverPopup.style.left = `${Math.min(window.innerWidth - 80, e.clientX + 14)}px`;
+          }
           hoverPopup.style.top = `${Math.max(8, e.clientY - 26)}px`;
           hoverPopup.classList.remove('hidden');
         } else if (hoverPopup && e.target !== this.renderer.minimapCanvas) {
@@ -1468,6 +1747,10 @@ class GameUI {
       }
     }
 
+    if (this.world.playerRole === 'police') {
+      this.updatePoliceHUD();
+    }
+
     this.drawMiniGraph();
 
     const alertBox = document.getElementById('alert-ticker');
@@ -1511,7 +1794,100 @@ class GameUI {
     if (!tile) return;
 
     const isBM = this.world.playerRole === 'businessman';
+    const isPolice = this.world.playerRole === 'police';
     const sqCoord = this.world.formatSquare(tile.x, tile.y);
+
+    // ==================== POLICE CHIEF CRIME & PATROL TELEMETRY ====================
+    if (isPolice) {
+      let title = `SECTOR ${sqCoord} // ${tile.terrain.toUpperCase()}`;
+      if (tile.building) {
+        const b = tile.building;
+        const def = CONFIG.TOOLS[b.id];
+        if (b.category === 'zones') {
+          const zLvl = CONFIG.ZONE_LEVELS[b.zoneType]?.[b.level];
+          title = zLvl ? `${zLvl.name} ${sqCoord}` : `${def ? def.name : b.id} ${sqCoord}`;
+        } else {
+          title = `${def ? def.name : b.id} ${sqCoord}`;
+        }
+      }
+
+      const effInfo = this.world.getPoliceDistanceEffectiveness(tile.x, tile.y);
+      const effPct = Math.round(effInfo.effectiveness * 100);
+      const effColor = effPct >= 80 ? '#4ade80' : (effPct >= 55 ? '#facc15' : '#f43f5e');
+      const patrolInfo = (this.world.policeTilePatrol || {})[`${tile.x},${tile.y}`];
+      const hasPatrol = Boolean(patrolInfo && patrolInfo.daysLeft > 0);
+      const patrolRedPct = hasPatrol ? Math.round((CONFIG.POLICE_CHIEF?.patrolCrimeReduction ?? 0.85) * (patrolInfo.effectiveness || 1) * 100) : 0;
+
+      const activeCrackdowns = (this.world.policeSuppressionZones || []).filter(
+        z => (z.daysRemaining || 0) > 0 && Math.hypot(tile.x - z.x, tile.y - z.y) <= (z.radius || 10)
+      );
+      const unitsHere = (this.world.policeAssignments || []).filter(a => a.x === tile.x && a.y === tile.y);
+      const staff = this.world.getPoliceStaffSummary();
+      const crimeCol = tile.crime >= 50 ? '#f43f5e' : (tile.crime >= 25 ? '#fbbf24' : '#4ade80');
+
+      let html = `
+        <div class="insp-row"><span>Map Square:</span> <strong style="color:#00f5d4">${sqCoord}</strong></div>
+        <div class="insp-row"><span>Live Crime Rate:</span> <strong style="color:${crimeCol};font-size:13px;">${tile.crime}%</strong></div>
+        <div class="insp-row"><span>Station Distance:</span> <strong>${effInfo.dist >= 90 ? 'No Station' : `${effInfo.dist} sq`}</strong></div>
+        <div class="insp-row"><span>Officer Effectiveness:</span> <strong style="color:${effColor};">${effPct}%</strong></div>
+        <div class="insp-row"><span>Patrol Coverage:</span> <strong style="color:${hasPatrol ? '#38bdf8' : '#f87171'};">${hasPatrol ? `ACTIVE (${patrolInfo.daysLeft}d left • -${patrolRedPct}%)` : 'UNPATROLLED'}</strong></div>
+        <div class="insp-row"><span>2-Yr Crackdowns Here:</span> <strong style="color:${activeCrackdowns.length > 0 ? '#4ade80' : '#94a3b8'};">${activeCrackdowns.length > 0 ? `${activeCrackdowns.length} Active (-20% each)` : 'None'}</strong></div>
+      `;
+
+      if (tile.building && tile.building.exposedCorruptByPolice) {
+        html += `<div class="insp-row"><span>Intel Flag:</span> <strong style="color:#c084fc;">⚠ EXPOSED CORRUPT BUSINESS</strong></div>`;
+      }
+
+      if (unitsHere.length > 0) {
+        html += `<div style="margin-top:6px;padding:6px;background:rgba(15,23,42,0.85);border:1px solid #38bdf8;border-radius:4px;">`;
+        unitsHere.forEach(u => {
+          const uLabel = u.type === 'investigate'
+            ? `🔍 Detective x${u.officers} (${Math.round(u.progress || 0)}%)`
+            : `🛡 Patrol x${u.officers}`;
+          html += `<div class="insp-row"><span>Stationed Unit:</span> <strong style="color:${u.type === 'investigate' ? '#f59e0b' : '#38bdf8'};">${uLabel}</strong></div>`;
+        });
+        html += `</div>`;
+      }
+
+      html += `
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <button id="btn-insp-police-patrol" class="cyber-btn small primary ${staff.availableStaff < 1 ? 'unaffordable' : ''}" style="flex:1;">🛣 PLOT BEAT</button>
+          <button id="btn-insp-police-inv" class="cyber-btn small accent ${staff.availableStaff < 1 ? 'unaffordable' : ''}" style="flex:1;">🔍 DETECTIVE</button>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:5px;">
+          ${unitsHere.length > 0 ? `<button id="btn-insp-police-recall" class="cyber-btn small danger" style="flex:1;">↩ RECALL HERE</button>` : ''}
+          <button id="btn-insp-police-walk" class="cyber-btn small" style="flex:1;">🚶 WALK HERE</button>
+        </div>
+      `;
+
+      box.innerHTML = `<div class="insp-title">${title}</div>${html}`;
+
+      document.getElementById('btn-insp-police-patrol')?.addEventListener('click', () => {
+        if (window.cyberAudio) window.cyberAudio.playClick();
+        const st = this.world.getPoliceStationAtTile(tile.x, tile.y);
+        this.startPoliceBeatPlotting(st || null);
+      });
+      document.getElementById('btn-insp-police-inv')?.addEventListener('click', () => {
+        const res = this.world.assignPoliceOfficer(tile.x, tile.y, 'investigate');
+        if (res.ok) window.cyberAudio.playPlace();
+        else { window.cyberAudio.playError(); this.world.addAlert(res.reason || 'No officers available.', 'warn'); }
+        this.updateHUD();
+        this.updateInspector(tile);
+      });
+      document.getElementById('btn-insp-police-recall')?.addEventListener('click', () => {
+        if (this.world.recallPoliceAtTile(tile.x, tile.y).ok) {
+          window.cyberAudio.playClick();
+          this.updateHUD();
+          this.updateInspector(tile);
+        }
+      });
+      document.getElementById('btn-insp-police-walk')?.addEventListener('click', () => {
+        window.cyberAudio.playUpgrade();
+        this.streetView.syncOutsideTile(tile.x, tile.y);
+        this.setGameMode('street');
+      });
+      return;
+    }
 
     // ==================== BUSINESS MAN PROPERTY & MARKET TELEMETRY ====================
     if (isBM) {
@@ -1962,9 +2338,28 @@ class GameUI {
           `;
         actionsEl.innerHTML = `
           <button id="btn-election-switch-bm" class="cyber-btn accent">💼 CONTINUE AS BUSINESS MAN (PLAY NOW)</button>
-          <button class="cyber-btn" disabled style="opacity:0.5;cursor:not-allowed;">🚓 CONTINUE AS POLICE CHIEF (COMING SOON)</button>
+          <button id="btn-election-switch-police" class="cyber-btn primary">🚓 CONTINUE AS POLICE CHIEF (PLAY NOW)</button>
           <button class="cyber-btn" disabled style="opacity:0.5;cursor:not-allowed;">📰 CONTINUE AS JOURNALIST (COMING SOON)</button>
         `;
+        document.getElementById('btn-election-switch-police')?.addEventListener('click', () => {
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          modal.classList.add('hidden');
+          this.world.playerRole = 'police';
+          this.world.mayorName = result.newAiName || 'Victoria';
+          this.world.aiMayorAlignment = result.newAiAlign || (Math.random() < 0.5 ? 'good' : 'corrupt');
+          this.world.activeCampaignOptions = {};
+          this.world.paidThisMonth = {};
+          this.world.campaignMonthsActive = {};
+          this.world.resetPoliceChiefState();
+          this.world.recalculateAll();
+          const hq = this.world.findPoliceChiefHQ();
+          if (hq) this.renderer.centerCameraOn(hq.cx, hq.cy);
+          this.streetView.syncFromPoliceHQ();
+          this.setGameMode('street');
+          this.world.speed = 1;
+          this.syncSpeedButtons();
+          this.updateHUD();
+        });
         const finalizeSwitchToBusinessman = (resumePrevious) => {
           if (window.cyberAudio) window.cyberAudio.playUpgrade();
           modal.classList.add('hidden');
@@ -2089,6 +2484,892 @@ class GameUI {
         });
       }
     }
+
+    modal.classList.remove('hidden');
+  }
+
+  // ==================== POLICE CHIEF COMMAND, STATION BEAT PLOTTER & 4-TAB DEDUCTION CASES ====================
+  setPoliceClickMode(mode) {
+    this.policeClickMode = mode || 'popup';
+    document.querySelectorAll('[data-police-click-mode]').forEach(b => {
+      b.classList.toggle('primary', b.getAttribute('data-police-click-mode') === this.policeClickMode);
+    });
+    if (this.policeClickMode === 'patrol') {
+      this.startPoliceBeatPlotting(null, false);
+    } else {
+      this.cancelPoliceBeatDraft(false);
+    }
+  }
+
+  startPoliceBeatPlotting(preselectedStation = null, updateModeBtn = true) {
+    const staff = this.world.getPoliceStaffSummary();
+    if (staff.availableStaff < 1) {
+      if (window.cyberAudio) window.cyberAudio.playError();
+      this.world.addAlert(`No available officers (${staff.assignedStaff}/${staff.totalStaff} deployed). Recall a unit before plotting a new beat.`, 'warn');
+      return;
+    }
+    this.policeClickMode = 'patrol';
+    if (updateModeBtn) {
+      document.querySelectorAll('[data-police-click-mode]').forEach(b => {
+        b.classList.toggle('primary', b.getAttribute('data-police-click-mode') === 'patrol');
+      });
+    }
+    this.renderer.policePlotMode = true;
+    if (preselectedStation) {
+      const anchor = this.world.findStationRoadAnchor(preselectedStation);
+      this.renderer.policeRouteDraft = {
+        station: preselectedStation,
+        anchor,
+        waypoints: [],
+        previewRoute: anchor ? [anchor] : [],
+        hoverSegment: [],
+        hoveringReturnStation: false
+      };
+    } else {
+      this.renderer.policeRouteDraft = {
+        station: null,
+        anchor: null,
+        waypoints: [],
+        previewRoute: [],
+        hoverSegment: [],
+        hoveringReturnStation: false
+      };
+    }
+    this.updatePoliceBeatBuilderUI();
+  }
+
+  cancelPoliceBeatDraft(resetMode = true) {
+    this.renderer.policePlotMode = false;
+    this.renderer.policeRouteDraft = null;
+    document.getElementById('police-beat-builder-bar')?.classList.add('hidden');
+    if (resetMode && this.policeClickMode === 'patrol') {
+      this.policeClickMode = 'popup';
+      document.querySelectorAll('[data-police-click-mode]').forEach(b => {
+        b.classList.toggle('primary', b.getAttribute('data-police-click-mode') === 'popup');
+      });
+    }
+  }
+
+  undoPoliceBeatPoint() {
+    const draft = this.renderer.policeRouteDraft;
+    if (!draft || !draft.station) return;
+    if (draft.waypoints.length > 0) {
+      draft.waypoints.pop();
+      const built = this.world.buildBeatRouteFromPoints(draft.station, draft.waypoints, false);
+      draft.previewRoute = built ? built.routeTiles : (draft.anchor ? [draft.anchor] : []);
+      draft.hoverSegment = [];
+      draft.hoveringReturnStation = false;
+    } else {
+      draft.station = null;
+      draft.anchor = null;
+      draft.previewRoute = [];
+      draft.hoverSegment = [];
+      draft.hoveringReturnStation = false;
+    }
+    this.updatePoliceBeatBuilderUI();
+  }
+
+  finishPoliceBeatDraft() {
+    const draft = this.renderer.policeRouteDraft;
+    if (!draft || !draft.station || !draft.waypoints || draft.waypoints.length === 0) return;
+    const res = this.world.createPolicePatrolBeat(draft.station, draft.waypoints);
+    if (res.ok) {
+      if (window.cyberAudio) window.cyberAudio.playUpgrade();
+      this.cancelPoliceBeatDraft(true);
+      this.updateHUD();
+      if (this.renderer.selectedTile) {
+        const t = this.world.getTile(this.renderer.selectedTile.x, this.renderer.selectedTile.y);
+        if (t) this.updateInspector(t);
+      }
+    } else {
+      if (window.cyberAudio) window.cyberAudio.playError();
+      this.world.addAlert(res.reason || 'Unable to launch patrol beat.', 'warn');
+    }
+  }
+
+  handlePoliceBeatClick(gx, gy) {
+    if (!this.renderer.policeRouteDraft) {
+      this.startPoliceBeatPlotting(null, false);
+    }
+    const draft = this.renderer.policeRouteDraft;
+    if (!draft) return;
+
+    const clickedStation = this.world.getPoliceStationAtTile(gx, gy);
+
+    // Step 1: Must click a Police Station first to start the beat!
+    if (!draft.station) {
+      if (!clickedStation) {
+        if (window.cyberAudio) window.cyberAudio.playError();
+        this.world.addAlert('Click any Police Station first to begin plotting a patrol beat loop!', 'warn');
+        return;
+      }
+      const anchor = this.world.findStationRoadAnchor(clickedStation);
+      draft.station = clickedStation;
+      draft.anchor = anchor;
+      draft.waypoints = [];
+      draft.previewRoute = anchor ? [anchor] : [];
+      draft.hoverSegment = [];
+      draft.hoveringReturnStation = false;
+      if (window.cyberAudio) window.cyberAudio.playPlace();
+      this.updatePoliceBeatBuilderUI();
+      return;
+    }
+
+    // Step 3: Clicking back on the SAME Police Station (after >= 1 waypoint) closes & launches the loop!
+    const isSameStation = clickedStation && clickedStation.x === draft.station.x && clickedStation.y === draft.station.y;
+    const isAnchorTile = draft.anchor && gx === draft.anchor.x && gy === draft.anchor.y;
+    if ((isSameStation || isAnchorTile) && draft.waypoints.length >= 1) {
+      this.finishPoliceBeatDraft();
+      return;
+    }
+
+    // Step 2: Add a road waypoint along the streets
+    const clickedTile = this.world.getTile(gx, gy);
+    let targetPt = null;
+    if (this.world.isRoadSurface(clickedTile)) {
+      targetPt = { x: gx, y: gy };
+    } else {
+      const snapped = this.world.findNearestRoadTile(gx, gy, 1);
+      const snapTile = snapped ? this.world.getTile(snapped.x, snapped.y) : null;
+      if (snapTile && this.world.isRoadSurface(snapTile)) {
+        targetPt = snapped;
+      }
+    }
+
+    if (!targetPt) {
+      if (window.cyberAudio) window.cyberAudio.playError();
+      this.world.addAlert('Click road tiles to plot your patrol route, then click back on the starting Police Station!', 'warn');
+      return;
+    }
+
+    const lastPt = draft.waypoints.length > 0 ? draft.waypoints[draft.waypoints.length - 1] : draft.anchor;
+    if (lastPt && lastPt.x === targetPt.x && lastPt.y === targetPt.y) return;
+
+    draft.waypoints.push(targetPt);
+    const built = this.world.buildBeatRouteFromPoints(draft.station, draft.waypoints, false);
+    draft.previewRoute = built ? built.routeTiles : draft.previewRoute;
+    draft.hoverSegment = [];
+    draft.hoveringReturnStation = false;
+    if (window.cyberAudio) window.cyberAudio.playPlace();
+    this.updatePoliceBeatBuilderUI();
+  }
+
+  updatePoliceBeatHover(gx, gy) {
+    const draft = this.renderer.policeRouteDraft;
+    if (!draft || !draft.station || !draft.anchor) return;
+    const lastPt = draft.waypoints.length > 0 ? draft.waypoints[draft.waypoints.length - 1] : draft.anchor;
+    const hoveredStation = this.world.getPoliceStationAtTile(gx, gy);
+    const isSameStation = hoveredStation && hoveredStation.x === draft.station.x && hoveredStation.y === draft.station.y;
+
+    if (isSameStation && draft.waypoints.length >= 1) {
+      draft.hoverSegment = this.world.computeRoadPath(lastPt.x, lastPt.y, draft.anchor.x, draft.anchor.y);
+      draft.hoveringReturnStation = true;
+      return;
+    }
+
+    draft.hoveringReturnStation = false;
+    const ht = this.world.getTile(gx, gy);
+    let targetPt = null;
+    if (this.world.isRoadSurface(ht)) {
+      targetPt = { x: gx, y: gy };
+    } else {
+      const snapped = this.world.findNearestRoadTile(gx, gy, 1);
+      const snapTile = snapped ? this.world.getTile(snapped.x, snapped.y) : null;
+      if (snapTile && this.world.isRoadSurface(snapTile)) targetPt = snapped;
+    }
+
+    if (targetPt) {
+      draft.hoverSegment = this.world.computeRoadPath(lastPt.x, lastPt.y, targetPt.x, targetPt.y);
+    } else {
+      draft.hoverSegment = [];
+    }
+  }
+
+  updatePoliceBeatBuilderUI() {
+    const bar = document.getElementById('police-beat-builder-bar');
+    const stepEl = document.getElementById('beat-builder-step');
+    const statsEl = document.getElementById('beat-builder-stats');
+    const btnUndo = document.getElementById('btn-beat-undo');
+    const btnComplete = document.getElementById('btn-beat-complete');
+    if (!bar) return;
+
+    const draft = this.renderer.policeRouteDraft;
+    if (!this.renderer.policePlotMode || !draft) {
+      bar.classList.add('hidden');
+      return;
+    }
+    bar.classList.remove('hidden');
+
+    if (!draft.station) {
+      if (stepEl) stepEl.textContent = '🛣 PLOT PATROL BEAT: CLICK ANY POLICE STATION TO START';
+      if (statsEl) statsEl.textContent = 'Start at a station, click road points along your route, then click back on the SAME station to close the loop.';
+      if (btnUndo) btnUndo.disabled = true;
+      if (btnComplete) btnComplete.disabled = true;
+      return;
+    }
+
+    const wpCount = draft.waypoints.length;
+    const stSq = this.world.formatSquare(draft.station.x, draft.station.y);
+    if (btnUndo) btnUndo.disabled = false;
+    if (btnComplete) btnComplete.disabled = wpCount < 1;
+
+    if (wpCount === 0) {
+      if (stepEl) stepEl.textContent = `🚓 STATION ${stSq} LOCKED — NOW CLICK ROAD WAYPOINTS ALONG THE STREETS`;
+      if (statsEl) statsEl.textContent = 'Click road tiles to trace your patrol path. When ready, click back on this same station to launch!';
+    } else {
+      const fullEst = this.world.buildBeatRouteFromPoints(draft.station, draft.waypoints, true);
+      const loopDays = fullEst ? fullEst.estLoopDays : 0;
+      const totalTiles = fullEst ? fullEst.totalTiles : 0;
+      const avgEff = fullEst ? fullEst.avgEffPct : 100;
+      const withinWeek = loopDays <= 7.0;
+      const statusBadge = withinWeek
+        ? `<strong style="color:#4ade80;">✓ FULL 7-DAY COVERAGE</strong>`
+        : `<strong style="color:#fbbf24;">⚠ OVER 7 DAYS (CONSIDER 2ND CAR OR SHORTER LOOP)</strong>`;
+      if (stepEl) stepEl.textContent = `🛣 STATION ${stSq} • ${wpCount} WAYPOINT${wpCount === 1 ? '' : 'S'} — CLICK MORE ROADS OR CLICK STATION TO CLOSE LOOP`;
+      if (statsEl) {
+        statsEl.innerHTML = `Full Loop: <strong style="color:#00f5d4;">${totalTiles} road tiles</strong> • Est. <strong style="color:#fff;">~${loopDays} days/loop</strong> • Avg Eff: <strong>${avgEff}%</strong> • ${statusBadge}`;
+      }
+    }
+  }
+
+  bindPoliceControls() {
+    // Quick Click Dispatch Mode buttons in the Left Command Card
+    document.querySelectorAll('[data-police-click-mode]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (window.cyberAudio) window.cyberAudio.playClick();
+        const mode = btn.getAttribute('data-police-click-mode') || 'popup';
+        this.setPoliceClickMode(mode);
+      });
+    });
+
+    // Floating Patrol Beat Builder Bar buttons
+    document.getElementById('btn-beat-undo')?.addEventListener('click', () => {
+      if (window.cyberAudio) window.cyberAudio.playClick();
+      this.undoPoliceBeatPoint();
+    });
+    document.getElementById('btn-beat-complete')?.addEventListener('click', () => {
+      this.finishPoliceBeatDraft();
+    });
+    document.getElementById('btn-beat-cancel')?.addEventListener('click', () => {
+      if (window.cyberAudio) window.cyberAudio.playClick();
+      this.cancelPoliceBeatDraft(true);
+    });
+
+    const openCasesHandler = () => {
+      if (window.cyberAudio) window.cyberAudio.playClick();
+      this.openPoliceCaseModal();
+    };
+    document.getElementById('btn-police-hud-cases')?.addEventListener('click', openCasesHandler);
+    document.getElementById('btn-police-open-cases')?.addEventListener('click', openCasesHandler);
+
+    // Police Dispatch Modal Buttons
+    document.getElementById('btn-dispatch-patrol')?.addEventListener('click', () => {
+      const tile = this.activePoliceDispatchTile;
+      document.getElementById('police-dispatch-modal')?.classList.add('hidden');
+      if (window.cyberAudio) window.cyberAudio.playClick();
+      const st = tile ? this.world.getPoliceStationAtTile(tile.x, tile.y) : null;
+      this.startPoliceBeatPlotting(st || null, true);
+    });
+
+    document.getElementById('btn-dispatch-investigate')?.addEventListener('click', () => {
+      const tile = this.activePoliceDispatchTile;
+      if (!tile) return;
+      const res = this.world.assignPoliceOfficer(tile.x, tile.y, 'investigate');
+      if (res.ok) {
+        if (window.cyberAudio) window.cyberAudio.playPlace();
+      } else {
+        if (window.cyberAudio) window.cyberAudio.playError();
+        this.world.addAlert(res.reason || 'No officers available.', 'warn', { x: tile.x, y: tile.y });
+      }
+      this.updateHUD();
+      this.updateInspector(tile);
+      this.openPoliceDispatchModal(tile);
+    });
+
+    document.getElementById('btn-dispatch-recall')?.addEventListener('click', () => {
+      const tile = this.activePoliceDispatchTile;
+      if (!tile) return;
+      if (this.world.recallPoliceAtTile(tile.x, tile.y).ok) {
+        if (window.cyberAudio) window.cyberAudio.playClick();
+        this.updateHUD();
+        this.updateInspector(tile);
+        this.openPoliceDispatchModal(tile);
+      }
+    });
+
+    document.getElementById('btn-dispatch-walk')?.addEventListener('click', () => {
+      const tile = this.activePoliceDispatchTile;
+      document.getElementById('police-dispatch-modal')?.classList.add('hidden');
+      if (!tile) return;
+      if (window.cyberAudio) window.cyberAudio.playUpgrade();
+      this.streetView.syncOutsideTile(tile.x, tile.y);
+      this.setGameMode('street');
+    });
+
+    document.getElementById('btn-close-police-dispatch')?.addEventListener('click', () => {
+      if (window.cyberAudio) window.cyberAudio.playClick();
+      document.getElementById('police-dispatch-modal')?.classList.add('hidden');
+    });
+
+    document.getElementById('btn-close-police-case')?.addEventListener('click', () => {
+      if (window.cyberAudio) window.cyberAudio.playClick();
+      document.getElementById('police-case-modal')?.classList.add('hidden');
+      this.updateHUD();
+    });
+  }
+
+  updatePoliceHUD() {
+    const staff = this.world.getPoliceStaffSummary();
+    const allCases = this.world.policePendingCases || [];
+    const readyCount = allCases.filter(c => c.status === 'awaiting_chief').length;
+    const crackdownCount = (this.world.policeSuppressionZones || []).filter(z => (z.daysRemaining || 0) > 0).length;
+    const avgCrime = this.world.stats.avgCrime || 0;
+    const coveragePct = this.world.stats.patrolCoveragePct || 0;
+    const grade = this.world.stats.crimeGrade || 'B';
+    const crimeCol = avgCrime >= 45 ? '#f43f5e' : (avgCrime >= 25 ? '#fbbf24' : '#4ade80');
+    const gradeCol = (grade === 'S' || grade === 'A') ? '#4ade80' : (grade === 'B' || grade === 'C' ? '#fbbf24' : '#f43f5e');
+    const chiefLabel = `CHIEF ${(this.world.policeChiefName || 'Mercer').toUpperCase()}`;
+
+    const setEl = (id, text, color) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = text;
+      if (color) el.style.color = color;
+    };
+
+    setEl('police-hud-name', chiefLabel);
+    setEl('police-hud-credibility', `★ ${(this.world.policeCredibility ?? 50).toLocaleString()}`);
+    setEl('police-hud-funds', `$${(this.world.policeMoney ?? 5000).toLocaleString()}`);
+    setEl('police-hud-staff', `${staff.availableStaff} / ${staff.totalStaff} READY`, staff.availableStaff > 0 ? '#4ade80' : '#fbbf24');
+    setEl('police-hud-crime', `${avgCrime}%`, crimeCol);
+    setEl('police-hud-grade', `[${grade}]`, gradeCol);
+
+    const hudCasesBtn = document.getElementById('btn-police-hud-cases');
+    if (hudCasesBtn) {
+      hudCasesBtn.textContent = readyCount > 0
+        ? `📋 REPORT READY (${readyCount}!)`
+        : `⚖ CASES (${allCases.length})`;
+      hudCasesBtn.classList.toggle('accent', readyCount > 0);
+      hudCasesBtn.classList.toggle('primary', readyCount === 0);
+      hudCasesBtn.classList.toggle('police-pulse-btn', readyCount > 0);
+    }
+
+    setEl('police-map-stations', `${staff.onlineStations}/${staff.totalStations} STATION${staff.totalStations === 1 ? '' : 'S'}`);
+    setEl('police-map-credibility', `★ ${(this.world.policeCredibility ?? 50).toLocaleString()}`);
+    setEl('police-map-funds', `$${(this.world.policeMoney ?? 5000).toLocaleString()}`);
+    setEl('police-map-staff', `${staff.availableStaff} / ${staff.totalStaff}`);
+    setEl('police-map-patrol-count', `${staff.patrolOfficers}`);
+    setEl('police-map-inv-count', `${staff.investigateOfficers}`);
+    setEl('police-map-avg-crime', `${avgCrime}%`, crimeCol);
+    setEl('police-map-coverage', `${coveragePct}% COV`, coveragePct >= 60 ? '#4ade80' : '#38bdf8');
+    setEl('police-map-grade', `GRADE ${grade}`, gradeCol);
+    setEl('police-map-zones-count', `${crackdownCount}`);
+
+    const mapCasesBtn = document.getElementById('btn-police-open-cases');
+    if (mapCasesBtn) {
+      mapCasesBtn.textContent = readyCount > 0
+        ? `📋 ${readyCount} DETECTIVE REPORT${readyCount === 1 ? '' : 'S'} READY!`
+        : `⚖ CASE FILES (${allCases.length} ACTIVE)`;
+      mapCasesBtn.classList.toggle('police-pulse-btn', readyCount > 0);
+    }
+
+    // Active Patrol Beat Loops & Detective Assignments List
+    const assignListEl = document.getElementById('police-assignments-list');
+    if (assignListEl) {
+      const list = this.world.policeAssignments || [];
+      if (list.length === 0) {
+        assignListEl.innerHTML = `<div style="font-size:10px;color:#94a3b8;padding:4px;">Select <strong>🛣 PLOT BEAT</strong> to click a Police Station + road loop, or <strong>🔍 DETECTIVE</strong> to launch a 4-tab investigation!</div>`;
+      } else {
+        assignListEl.innerHTML = list.map(a => {
+          const isInv = a.type === 'investigate';
+          if (!isInv && a.mode === 'beat_loop') {
+            const loopDays = a.estLoopDays || 0;
+            const cars = a.officers || 1;
+            const effLoop = Math.round((loopDays / Math.max(1, cars)) * 10) / 10;
+            const loopCol = effLoop <= 7 ? '#4ade80' : '#fbbf24';
+            return `<div class="police-assign-row" style="display:flex;justify-content:space-between;align-items:center;gap:4px;padding:3px 4px;border-bottom:1px solid rgba(148,163,184,0.14);font-size:10px;">
+              <span class="police-focus-btn" data-gx="${a.x}" data-gy="${a.y}" style="cursor:pointer;flex:1;" title="Focus beat loop">
+                <strong style="color:#38bdf8;">🛡 ${a.name || 'BEAT'} ×${cars}</strong>
+                <span style="color:${loopCol};margin-left:3px;">(~${effLoop}d)</span>
+              </span>
+              <button class="cyber-btn small primary police-add-car-btn" data-aid="${a.id}" style="padding:1px 5px;font-size:9px;" title="Add staggered cruiser to this loop">+1</button>
+              <button class="cyber-btn small danger police-recall-btn" data-aid="${a.id}" style="padding:1px 5px;font-size:9px;" title="Recall 1 cruiser">↩</button>
+            </div>`;
+          }
+
+          const sq = this.world.formatSquare(a.x, a.y);
+          const linkedCase = isInv ? allCases.find(c => c.assignmentId === a.id) : null;
+          let statusTxt = isInv ? `Scout ${Math.round(a.progress || 0)}%` : `Patrol`;
+          let tagCol = isInv ? '#c084fc' : '#38bdf8';
+          if (linkedCase) {
+            if (linkedCase.status === 'awaiting_chief') {
+              statusTxt = `TAB ${linkedCase.maxUnlockedStage} READY!`;
+              tagCol = '#fde047';
+            } else {
+              statusTxt = `Tab ${(linkedCase.maxUnlockedStage || 1) + 1} (${Math.round(linkedCase.fieldProgress || 0)}%)`;
+              tagCol = '#f59e0b';
+            }
+          }
+          return `<div class="police-assign-row" style="display:flex;justify-content:space-between;align-items:center;gap:4px;padding:3px 4px;border-bottom:1px solid rgba(148,163,184,0.14);font-size:10px;">
+            <span class="${linkedCase ? 'police-open-case-row' : 'police-focus-btn'}" data-cid="${linkedCase ? linkedCase.id : ''}" data-gx="${a.x}" data-gy="${a.y}" style="cursor:pointer;flex:1;" title="${linkedCase ? 'Open 4-tab Case File' : 'Click to focus map'}">
+              <strong style="color:${tagCol};">🔍 ${statusTxt}</strong>
+              <span style="color:#cbd5e1;margin-left:3px;">${sq}</span>
+            </span>
+            <button class="cyber-btn small danger police-recall-btn" data-aid="${a.id}" style="padding:1px 5px;font-size:9px;" title="Recall detective">↩</button>
+          </div>`;
+        }).join('');
+
+        assignListEl.querySelectorAll('.police-focus-btn').forEach(el => {
+          el.addEventListener('click', () => {
+            const gx = Number(el.getAttribute('data-gx'));
+            const gy = Number(el.getAttribute('data-gy'));
+            if (window.cyberAudio) window.cyberAudio.playClick();
+            this.renderer.centerCameraOn(gx, gy);
+            this.renderer.selectedTile = { x: gx, y: gy };
+            const t = this.world.getTile(gx, gy);
+            if (t) this.updateInspector(t);
+          });
+        });
+
+        assignListEl.querySelectorAll('.police-open-case-row').forEach(el => {
+          el.addEventListener('click', () => {
+            const cid = el.getAttribute('data-cid');
+            if (window.cyberAudio) window.cyberAudio.playClick();
+            this.openPoliceCaseModal(cid || null);
+          });
+        });
+
+        assignListEl.querySelectorAll('.police-add-car-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const aid = btn.getAttribute('data-aid');
+            const res = this.world.addOfficerToPatrolBeat(aid);
+            if (res.ok) {
+              if (window.cyberAudio) window.cyberAudio.playPlace();
+              this.updateHUD();
+            } else {
+              if (window.cyberAudio) window.cyberAudio.playError();
+              this.world.addAlert(res.reason || 'No available officers.', 'warn');
+            }
+          });
+        });
+
+        assignListEl.querySelectorAll('.police-recall-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const aid = btn.getAttribute('data-aid');
+            if (this.world.recallPoliceAssignment(aid, true).ok) {
+              if (window.cyberAudio) window.cyberAudio.playClick();
+              this.updateHUD();
+              if (this.renderer.selectedTile) {
+                const t = this.world.getTile(this.renderer.selectedTile.x, this.renderer.selectedTile.y);
+                if (t) this.updateInspector(t);
+              }
+            }
+          });
+        });
+      }
+    }
+
+    // Active 2-Year Repeat Offender Crackdown Circles List
+    const crackEl = document.getElementById('police-crackdowns-list');
+    if (crackEl) {
+      const zones = (this.world.policeSuppressionZones || []).filter(z => (z.daysRemaining || 0) > 0);
+      if (zones.length === 0) {
+        crackEl.innerHTML = `<div style="font-size:10px;color:#94a3b8;padding:3px;">Solve a 3-stage Repeat Offender case & Jail them on Tab 4 to create a 2-year -20% crime circle (R=10).</div>`;
+      } else {
+        crackEl.innerHTML = zones.map(z => {
+          const sq = this.world.formatSquare(z.x, z.y);
+          const monthsLeft = Math.max(1, Math.ceil((z.daysRemaining || 0) / 30));
+          return `<div class="police-crack-row" data-gx="${z.x}" data-gy="${z.y}" style="display:flex;justify-content:space-between;padding:3px 4px;border-bottom:1px solid rgba(74,222,128,0.14);font-size:10px;cursor:pointer;" title="Click to focus crackdown zone">
+            <span style="color:#86efac;"><strong>-20%</strong> ${sq} (R:${z.radius || 10})</span>
+            <span style="color:#cbd5e1;">${monthsLeft} mo left</span>
+          </div>`;
+        }).join('');
+        crackEl.querySelectorAll('.police-crack-row').forEach(el => {
+          el.addEventListener('click', () => {
+            const gx = Number(el.getAttribute('data-gx'));
+            const gy = Number(el.getAttribute('data-gy'));
+            if (window.cyberAudio) window.cyberAudio.playClick();
+            this.renderer.centerCameraOn(gx, gy);
+          });
+        });
+      }
+    }
+  }
+
+  openPoliceDispatchModal(tile) {
+    if (!tile) return;
+    this.activePoliceDispatchTile = tile;
+    const modal = document.getElementById('police-dispatch-modal');
+    const titleEl = document.getElementById('police-dispatch-title');
+    const subEl = document.getElementById('police-dispatch-subtitle');
+    const bodyEl = document.getElementById('police-dispatch-body');
+    const btnPatrol = document.getElementById('btn-dispatch-patrol');
+    const btnInv = document.getElementById('btn-dispatch-investigate');
+    const btnRecall = document.getElementById('btn-dispatch-recall');
+    if (!modal || !bodyEl) return;
+
+    const sq = this.world.formatSquare(tile.x, tile.y);
+    const effInfo = this.world.getPoliceDistanceEffectiveness(tile.x, tile.y);
+    const effPct = Math.round(effInfo.effectiveness * 100);
+    const effCol = effPct >= 80 ? '#4ade80' : (effPct >= 55 ? '#facc15' : '#f43f5e');
+    const staff = this.world.getPoliceStaffSummary();
+    const patrolInfo = (this.world.policeTilePatrol || {})[`${tile.x},${tile.y}`];
+    const hasPatrol = Boolean(patrolInfo && patrolInfo.daysLeft > 0);
+    const patrolEffRed = Math.round((CONFIG.POLICE_CHIEF?.patrolCrimeReduction ?? 0.85) * effInfo.effectiveness * 100);
+    const unitsHere = (this.world.policeAssignments || []).filter(a => a.x === tile.x && a.y === tile.y);
+    const crimeCol = tile.crime >= 50 ? '#f43f5e' : (tile.crime >= 25 ? '#fbbf24' : '#4ade80');
+    const isStation = Boolean(this.world.getPoliceStationAtTile(tile.x, tile.y));
+
+    let locName = tile.terrain.toUpperCase();
+    if (tile.building) {
+      const b = tile.building;
+      const def = CONFIG.TOOLS[b.id];
+      if (b.category === 'zones') {
+        locName = CONFIG.ZONE_LEVELS[b.zoneType]?.[b.level]?.name || (def ? def.name : b.id);
+      } else {
+        locName = def ? def.name : b.id;
+      }
+    }
+
+    if (titleEl) titleEl.textContent = isStation ? `PRECINCT STATION ${sq}` : `DISPATCH TO ${sq}`;
+    if (subEl) subEl.textContent = `${locName.toUpperCase()} • AVAILABLE OFFICERS: ${staff.availableStaff} / ${staff.totalStaff}`;
+
+    bodyEl.innerHTML = `
+      <div class="insp-row"><span>Live Sector Crime Rate:</span> <strong style="color:${crimeCol};font-size:13px;">${tile.crime}%</strong></div>
+      <div class="insp-row"><span>Distance to Nearest Station:</span> <strong>${effInfo.dist >= 90 ? 'None' : `${effInfo.dist} squares`}</strong></div>
+      <div class="insp-row"><span>Distance Effectiveness:</span> <strong style="color:${effCol};font-size:13px;">${effPct}%</strong></div>
+      <div class="insp-row"><span>Current Patrol Coverage:</span> <strong style="color:${hasPatrol ? '#38bdf8' : '#f87171'};">${hasPatrol ? `Active (${patrolInfo.daysLeft}d remaining)` : 'Unpatrolled'}</strong></div>
+      <div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(56,189,248,0.25);font-size:11px;color:#cbd5e1;line-height:1.5;">
+        <div><strong style="color:#38bdf8;">🛣 Plot Patrol Beat Loop:</strong> Start from a Police Station, click road points along your beat, and return to the same station. Cruiser loops daily sweeping <strong style="color:#4ade80;">-${patrolEffRed}%</strong> crime for <strong>7 days</strong> as it passes!</div>
+        <div style="margin-top:4px;"><strong style="color:#f59e0b;">🔍 Assign Detective (R:6):</strong> Launches a <strong>4-Tab Investigation Puzzle</strong> (Tabs 1–3 clues: 2/3 → 2/3 → 1/3) unlocking Tab 4 to <strong>Jail (-20% R:10 for 2 yrs)</strong> or <strong>Take Bribe</strong>.</div>
+      </div>
+      ${unitsHere.length > 0 ? `
+        <div style="margin-top:8px;padding:6px 8px;background:rgba(30,41,59,0.85);border:1px solid #38bdf8;border-radius:4px;font-size:11px;">
+          <strong style="color:#93c5fd;">Units Stationed Here:</strong>
+          ${unitsHere.map(u => `<div>• ${u.type === 'investigate' ? `🔍 Detective ×${u.officers}` : `🛡 ${u.name || 'Patrol'} ×${u.officers}`}</div>`).join('')}
+        </div>
+      ` : ''}
+    `;
+
+    if (btnPatrol) {
+      btnPatrol.textContent = isStation ? '🛣 START PATROL BEAT FROM THIS STATION' : '🛣 PLOT PATROL BEAT LOOP';
+      btnPatrol.classList.toggle('unaffordable', staff.availableStaff < 1);
+    }
+    if (btnInv) btnInv.classList.toggle('unaffordable', staff.availableStaff < 1);
+    if (btnRecall) btnRecall.classList.toggle('hidden', unitsHere.length === 0);
+
+    modal.classList.remove('hidden');
+  }
+
+  // Progressive 4-Tab Investigation Logic Puzzle Modal:
+  // - Tab 1 unlocked first; Tab 2 unlocks as default with Tab 1 clickable to review;
+  // - Tab 3 unlocks as default with Tabs 1 & 2 clickable; Tab 4 unlocks as focus after Tab 3 succeeds!
+  // - Picking a wrong choice immediately closes the case and shows the detective's explanation.
+  openPoliceCaseModal(focusCaseId = null, forcedTab = null, closedFailurePayload = null) {
+    const modal = document.getElementById('police-case-modal');
+    const bodyEl = document.getElementById('police-case-body');
+    const titleEl = document.getElementById('police-case-title');
+    if (!modal || !bodyEl) return;
+
+    const cases = this.world.policePendingCases || [];
+    const intel = this.world.policeIntelLog || [];
+
+    // Currency Banner
+    let html = `
+      <div style="display:flex;gap:10px;margin-bottom:10px;">
+        <div style="flex:1;background:rgba(15,23,42,0.9);border:1px solid #38bdf8;border-radius:6px;padding:7px 10px;">
+          <div style="font-size:10px;color:#93c5fd;">CREDIBILITY (CURRENCY 1)</div>
+          <div style="font-size:17px;font-weight:800;color:#38bdf8;">★ ${(this.world.policeCredibility ?? 50).toLocaleString()}</div>
+        </div>
+        <div style="flex:1;background:rgba(15,23,42,0.9);border:1px solid #4ade80;border-radius:6px;padding:7px 10px;">
+          <div style="font-size:10px;color:#86efac;">PERSONAL FUNDS (CURRENCY 2)</div>
+          <div style="font-size:17px;font-weight:800;color:#4ade80;">$${(this.world.policeMoney ?? 5000).toLocaleString()}</div>
+        </div>
+      </div>
+    `;
+
+    // If a case just closed due to a wrong choice, display the crisp closure explanation first!
+    if (closedFailurePayload && closedFailurePayload.caseSnapshot) {
+      const fc = closedFailurePayload.caseSnapshot;
+      const failTab = (closedFailurePayload.stageIndex ?? 0) + 1;
+      const failStage = fc.stages?.[closedFailurePayload.stageIndex];
+      if (titleEl) titleEl.textContent = `CASE CLOSED: ${fc.title.toUpperCase()}`;
+      html += `
+        <div class="police-case-failed-box">
+          <div style="font-size:14px;font-weight:800;color:#fda4af;margin-bottom:6px;">✕ CASE CLOSED — TRAIL GONE COLD (TAB ${failTab}/4)</div>
+          <div style="font-size:12px;color:#e2e8f0;margin-bottom:8px;">
+            <strong>Your Order:</strong> ${failStage?.chosenLabel || 'Unknown directive'}
+          </div>
+          <div style="font-size:12.5px;color:#ffe4e6;line-height:1.5;background:rgba(15,23,42,0.7);padding:10px;border-radius:6px;border-left:3px solid #f43f5e;">
+            <strong>Detective Report:</strong> "${closedFailurePayload.failReason || 'That lead contradicted our clues and the target vanished.'}"
+          </div>
+          <div style="font-size:11px;color:#fda4af;margin-top:8px;">
+            Penalty: <strong>-${failTab === 3 ? 4 : 2} Credibility</strong>${failTab === 3 ? ' & <strong>+10% local crime heat for 14 days</strong>' : ''}. Your detective has returned to scouting for a fresh lead.
+          </div>
+          <button id="btn-police-ack-closed" class="cyber-btn small primary" style="margin-top:10px;width:100%;">
+            ${cases.length > 0 ? '→ VIEW REMAINING ACTIVE CASES' : '✓ ACKNOWLEDGE & RETURN TO CRIME MAP'}
+          </button>
+        </div>
+      `;
+    } else if (cases.length === 0) {
+      if (titleEl) titleEl.textContent = 'ACTIVE INVESTIGATIONS & CASE FILES';
+      html += `
+        <div style="background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.35);border-radius:6px;padding:14px;margin-bottom:12px;font-size:12px;color:#cbd5e1;line-height:1.55;">
+          <strong>No active investigation cases yet.</strong><br/>
+          Select <strong>🔍 DETECTIVE</strong> on the Crime Command Map and click a neighborhood, Commercial/Industrial block, or City Hall. Detectives will gather clues and open a <strong>4-Tab Case File</strong> (Tab 1 → Tab 2 → Tab 3 → Tab 4 Verdict)!
+        </div>
+      `;
+    } else {
+      // Pick active case: explicit focusCaseId > currently selected if still open > first awaiting_chief > first active
+      let activeCase = focusCaseId ? cases.find(c => c.id === focusCaseId) : null;
+      if (!activeCase && this.activePoliceCaseId) {
+        activeCase = cases.find(c => c.id === this.activePoliceCaseId) || null;
+      }
+      if (!activeCase) {
+        activeCase = cases.find(c => c.status === 'awaiting_chief') || cases[0];
+      }
+      this.activePoliceCaseId = activeCase.id;
+
+      const maxTab = Math.max(1, Math.min(4, activeCase.maxUnlockedStage || 1));
+      const viewingTab = (forcedTab && forcedTab >= 1 && forcedTab <= maxTab) ? forcedTab : maxTab;
+      this.activePoliceCaseTab = viewingTab;
+
+      if (titleEl) titleEl.textContent = activeCase.title.toUpperCase();
+
+      // Multi-case switcher pills if more than 1 case is open
+      if (cases.length > 1) {
+        html += `<div class="police-case-switcher">` + cases.map(c => {
+          const isAct = c.id === activeCase.id;
+          const isRdy = c.status === 'awaiting_chief';
+          const badge = isRdy ? `TAB ${c.maxUnlockedStage} READY` : `Field ${Math.round(c.fieldProgress || 0)}%`;
+          return `<button class="police-case-pill ${isAct ? 'active' : ''} ${isRdy ? 'ready' : ''}" data-switch-cid="${c.id}">
+            ${isRdy ? '📋' : '🔍'} ${c.offenderLabel || c.title} (${badge})
+          </button>`;
+        }).join('') + `</div>`;
+      }
+
+      // 4-Tab Header Bar (Tabs 1..maxTab unlocked; Tabs beyond maxTab locked!)
+      const tabDefs = [
+        { num: 1, title: 'TAB 1: INITIAL LEAD', sub: '2 of 3 work' },
+        { num: 2, title: 'TAB 2: FOLLOW-UP', sub: '2 of 3 work' },
+        { num: 3, title: 'TAB 3: FINAL STRATEGY', sub: '1 of 3 works' },
+        { num: 4, title: 'TAB 4: VERDICT', sub: 'Jail or Bribe' }
+      ];
+      html += `<div class="police-case-tabs">` + tabDefs.map(td => {
+        const unlocked = td.num <= maxTab;
+        const completed = td.num < 4 && activeCase.stages?.[td.num - 1]?.outcome === 'success';
+        const isCurrent = td.num === viewingTab;
+        const cls = [
+          'police-tab-btn',
+          isCurrent ? 'active' : '',
+          completed ? 'completed' : '',
+          !unlocked ? 'locked' : ''
+        ].filter(Boolean).join(' ');
+        const icon = !unlocked ? '🔒' : (completed ? '✓' : (td.num === 4 ? '⚖' : '📋'));
+        return `<button class="${cls}" data-case-tab="${td.num}" ${!unlocked ? 'disabled' : ''}>
+          <div>${icon} ${td.title}</div>
+          <div style="font-size:9.5px;opacity:0.85;margin-top:2px;">${!unlocked ? 'Locked' : (completed ? 'Completed (Review)' : td.sub)}</div>
+        </button>`;
+      }).join('') + `</div>`;
+
+      // Field Work Banner if Detective is currently out investigating the next tab
+      if (activeCase.status === 'field_work') {
+        const pct = Math.min(99, Math.round(activeCase.fieldProgress || 0));
+        html += `
+          <div style="background:rgba(30,20,56,0.9);border:1px solid #c084fc;border-radius:6px;padding:9px 12px;margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:#e9d5ff;font-weight:700;margin-bottom:4px;">
+              <span>🔍 Detective following your Tab ${maxTab} directive in the field...</span>
+              <span>Tab ${maxTab + 1} unlocks at 100% (${pct}%)</span>
+            </div>
+            <div style="height:6px;background:rgba(15,23,42,0.9);border-radius:4px;overflow:hidden;">
+              <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#38bdf8,#c084fc);"></div>
+            </div>
+          </div>
+        `;
+      }
+
+      // Render Selected Tab Body (Tabs 1-3 vs Tab 4 Verdict)
+      if (viewingTab <= 3) {
+        const stageIdx = viewingTab - 1;
+        const stg = activeCase.stages?.[stageIdx];
+        if (stg) {
+          const isCompleted = stg.outcome === 'success';
+          const canChoose = !isCompleted && viewingTab === maxTab && activeCase.status === 'awaiting_chief';
+          const sq = this.world.formatSquare(activeCase.x, activeCase.y);
+
+          html += `
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11px;color:#7dd3fc;">
+              <span><strong>DETECTIVE BRIEFING — TAB ${viewingTab} OF 4</strong> • SECTOR ${sq}</span>
+              <span style="color:${isCompleted ? '#4ade80' : '#fde047'};font-weight:700;">
+                ${isCompleted ? '✓ REVIEWING COMPLETED TAB' : (viewingTab === 3 ? '⚠ FINAL DEDUCTION (ONLY 1 OF 3 SUCCEEDS)' : '2 OF 3 DIRECTIVES SUCCEED')}
+              </span>
+            </div>
+            <div class="police-detective-brief">
+              "${stg.brief}"
+            </div>
+            <div class="police-clue-callout">
+              🔎 ${stg.clue}
+            </div>
+          `;
+
+          if (viewingTab > 1 && canChoose) {
+            html += `<div style="font-size:10.5px;color:#93c5fd;margin-bottom:8px;">💡 Tip: Click <strong>Tab 1</strong>${viewingTab === 3 ? ' or <strong>Tab 2</strong>' : ''} above anytime to review earlier detective statements &amp; clues before choosing!</div>`;
+          }
+
+          html += `<div class="police-choice-list">` + (stg.options || []).map(opt => {
+            const wasPicked = stg.chosenOptionId === opt.id;
+            const cls = [
+              'police-choice-card',
+              !canChoose ? 'readonly' : '',
+              wasPicked && stg.outcome === 'success' ? 'chosen-ok' : '',
+              wasPicked && stg.outcome === 'fail' ? 'chosen-fail' : ''
+            ].filter(Boolean).join(' ');
+            const badge = wasPicked && stg.outcome === 'success'
+              ? `<span style="color:#4ade80;font-size:10px;font-weight:800;">✓ YOUR PICK (SUCCEEDED)</span>`
+              : (canChoose ? `<span style="color:#38bdf8;font-size:10px;font-weight:700;">SELECT →</span>` : '');
+            return `
+              <button class="${cls}" data-choice-cid="${activeCase.id}" data-stage-idx="${stageIdx}" data-opt-id="${opt.id}" ${!canChoose ? 'disabled' : ''}>
+                <div class="police-choice-title">
+                  <span>${opt.label}</span>
+                  ${badge}
+                </div>
+                <div class="police-choice-detail">${opt.detail}</div>
+              </button>
+            `;
+          }).join('') + `</div>`;
+        }
+      } else {
+        // TAB 4: VERDICT SHOWDOWN (Arrest/Jail vs. Confront & Take Bribe)
+        const sq = this.world.formatSquare(activeCase.x, activeCase.y);
+        const isRepeat = activeCase.kind === 'repeat_offender';
+        const isBiz = activeCase.kind === 'corrupt_business';
+        const cleanBtnText = isRepeat
+          ? `⚖ ARREST & JAIL OFFENDERS (+${activeCase.credibilityGain} Credibility • 2-Yr -20% Crime Circle R:10)`
+          : (isBiz
+            ? `⚖ ARREST & EXPOSE CORRUPT BUSINESS (+${activeCase.credibilityGain} Credibility • Stops Crime Spike)`
+            : `⚖ INDICT MAYOR CORRUPTION SCHEME (+${activeCase.credibilityGain} Credibility)`);
+        const bribeBtnText = isRepeat
+          ? `💜 CONFRONT & TAKE BRIBE (+$${(activeCase.bribeAmount || 5000).toLocaleString()} Personal Funds • -${activeCase.credibilityPenaltyOnBribe || 7} Cred • No Crime Bonus)`
+          : `💜 CONFRONT & TAKE HUSH MONEY (+$${(activeCase.bribeAmount || 5000).toLocaleString()} Personal Funds • -${activeCase.credibilityPenaltyOnBribe || 8} Cred)`;
+
+        html += `
+          <div style="background:rgba(6,36,28,0.92);border:1.5px solid #4ade80;border-radius:8px;padding:12px 14px;margin-bottom:10px;">
+            <div style="font-size:12px;font-weight:800;color:#86efac;margin-bottom:4px;">⚖ ALL 3 INVESTIGATION STAGES SOLVED — FINAL VERDICT (SECTOR ${sq})</div>
+            <div style="font-size:12.5px;color:#e2e8f0;line-height:1.5;">${activeCase.stage4?.arrestSummary || 'Your detectives nailed the case cold. Issue your final verdict, Chief!'}</div>
+          </div>
+          <div style="background:rgba(36,14,58,0.9);border:1px solid #a855f7;border-radius:8px;padding:10px 14px;margin-bottom:12px;font-size:12px;color:#e9d5ff;line-height:1.5;font-style:italic;">
+            💜 ${activeCase.stage4?.bribeOfferFlavor || 'The suspect quietly offers a steep cash bribe to make the case disappear.'}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <button class="cyber-btn primary police-case-resolve-btn" data-cid="${activeCase.id}" data-choice="jail">${cleanBtnText}</button>
+            <button class="cyber-btn corrupt-purple police-case-resolve-btn" data-cid="${activeCase.id}" data-choice="bribe">${bribeBtnText}</button>
+          </div>
+        `;
+      }
+    }
+
+    // Recent Intel & Closed Case Archive
+    if (intel.length > 0) {
+      html += `
+        <div style="margin-top:14px;border-top:1px solid rgba(56,189,248,0.25);padding-top:10px;">
+          <div style="font-size:10.5px;font-weight:700;color:#93c5fd;margin-bottom:6px;">RECENT CASE ARCHIVE:</div>
+          <div style="max-height:115px;overflow-y:auto;">
+            ${intel.slice(0, 8).map(it => {
+              const col = it.outcome === 'bribe' ? '#c084fc' : (it.outcome === 'failed' ? '#f87171' : '#4ade80');
+              return `<div style="font-size:10.5px;padding:3px 6px;border-bottom:1px solid rgba(148,163,184,0.12);display:flex;justify-content:space-between;gap:8px;">
+                <span style="color:#e2e8f0;"><strong>[${it.date}]</strong> ${it.title}</span>
+                <span style="color:${col};text-align:right;">${it.summary}</span>
+              </div>`;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    bodyEl.innerHTML = html;
+
+    // Wire failure acknowledgment button
+    document.getElementById('btn-police-ack-closed')?.addEventListener('click', () => {
+      if (window.cyberAudio) window.cyberAudio.playClick();
+      if ((this.world.policePendingCases || []).length > 0) {
+        this.openPoliceCaseModal();
+      } else {
+        modal.classList.add('hidden');
+        this.updateHUD();
+      }
+    });
+
+    // Wire multi-case switcher pills
+    bodyEl.querySelectorAll('[data-switch-cid]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (window.cyberAudio) window.cyberAudio.playClick();
+        const cid = btn.getAttribute('data-switch-cid');
+        this.openPoliceCaseModal(cid, null);
+      });
+    });
+
+    // Wire 4-Tab navigation buttons (review earlier tabs or jump back to newest unlocked tab!)
+    bodyEl.querySelectorAll('[data-case-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        if (window.cyberAudio) window.cyberAudio.playClick();
+        const tabNum = Number(btn.getAttribute('data-case-tab')) || 1;
+        this.openPoliceCaseModal(this.activePoliceCaseId, tabNum);
+      });
+    });
+
+    // Wire Stage 1, 2, 3 deductive choice cards
+    bodyEl.querySelectorAll('[data-choice-cid]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        const cid = btn.getAttribute('data-choice-cid');
+        const stgIdx = Number(btn.getAttribute('data-stage-idx'));
+        const optId = btn.getAttribute('data-opt-id');
+        const res = this.world.submitPoliceCaseChoice(cid, stgIdx, optId);
+        if (!res.ok) return;
+
+        this.updateHUD();
+        if (this.renderer.selectedTile) {
+          const t = this.world.getTile(this.renderer.selectedTile.x, this.renderer.selectedTile.y);
+          if (t) this.updateInspector(t);
+        }
+
+        if (res.failed) {
+          if (window.cyberAudio) window.cyberAudio.playError();
+          this.openPoliceCaseModal(null, null, res);
+        } else if (res.unlockedVerdict) {
+          // Stage 3 succeeded -> immediately focus Tab 4 (Verdict)!
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          this.openPoliceCaseModal(cid, 4);
+        } else {
+          // Stage 1 or 2 succeeded -> detective goes to field work; keep viewing completed tab + field progress!
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          this.openPoliceCaseModal(cid, stgIdx + 1);
+        }
+      });
+    });
+
+    // Wire Tab 4 Verdict buttons (Arrest/Jail vs. Confront & Take Bribe)
+    bodyEl.querySelectorAll('.police-case-resolve-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cid = btn.getAttribute('data-cid');
+        const choice = btn.getAttribute('data-choice') || 'jail';
+        const res = this.world.resolvePoliceCase(cid, choice);
+        if (res.ok) {
+          if (window.cyberAudio) {
+            if (choice === 'bribe') window.cyberAudio.playClick();
+            else window.cyberAudio.playUpgrade();
+          }
+          this.activePoliceCaseId = null;
+          this.updateHUD();
+          if (this.renderer.selectedTile) {
+            const t = this.world.getTile(this.renderer.selectedTile.x, this.renderer.selectedTile.y);
+            if (t) this.updateInspector(t);
+          }
+          this.openPoliceCaseModal();
+        }
+      });
+    });
 
     modal.classList.remove('hidden');
   }
