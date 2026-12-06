@@ -208,6 +208,38 @@
     </div>
   </div>
 
+  <!-- Police Chief Dispatch Modal (Click any sector on the Crime Command Map to plot Patrol Beat / assign Detective) -->
+  <div id="police-dispatch-modal" class="modal-overlay hidden">
+    <div class="start-menu-box" style="width:min(490px, 94vw);">
+      <div id="police-dispatch-badge" class="cyber-badge" style="border-color:#60a5fa;color:#93c5fd;">PRECINCT DISPATCH // SECTOR ASSIGNMENT</div>
+      <h2 id="police-dispatch-title" style="color:#fff;margin-bottom:4px;">DISPATCH OFFICERS</h2>
+      <p id="police-dispatch-subtitle" style="font-size:11px;color:#7dd3fc;margin-bottom:12px;">SECTOR TELEMETRY & STATION DISTANCE EFFECTIVENESS</p>
+      <div id="police-dispatch-body" style="text-align:left;background:rgba(15,23,42,0.88);padding:12px;border:1px solid #38bdf8;border-radius:6px;margin-bottom:14px;"></div>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <button id="btn-dispatch-patrol" class="cyber-btn primary" style="flex:1;">🛣 PLOT PATROL BEAT LOOP</button>
+        <button id="btn-dispatch-investigate" class="cyber-btn accent" style="flex:1;">🔍 ASSIGN DETECTIVE</button>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button id="btn-dispatch-recall" class="cyber-btn danger hidden" style="flex:1;">↩ RECALL UNIT HERE</button>
+        <button id="btn-dispatch-walk" class="cyber-btn" style="flex:1;">🚶 WALK HERE</button>
+        <button id="btn-close-police-dispatch" class="cyber-btn" style="flex:0.8;">✕ CLOSE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Police Chief 4-Tab Deductive Investigation & Verdict Modal -->
+  <div id="police-case-modal" class="modal-overlay hidden">
+    <div class="start-menu-box" style="width:min(740px, 96vw);max-height:90vh;overflow-y:auto;">
+      <div class="cyber-badge" style="border-color:#60a5fa;color:#93c5fd;">METROVALE POLICE DEPARTMENT // 4-TAB CASE FILES & DEDUCTION BOARD</div>
+      <h2 id="police-case-title" style="color:#fff;margin-bottom:4px;">ACTIVE INVESTIGATIONS & VERDICTS</h2>
+      <p id="police-case-subtitle" style="font-size:11px;color:#7dd3fc;margin-bottom:12px;">REVIEW DETECTIVE CLUES ACROSS TABS 1–3 (2/3 → 2/3 → 1/3) TO UNLOCK TAB 4: ARREST OR TAKE BRIBE</p>
+      <div id="police-case-body" style="text-align:left;margin-bottom:14px;"></div>
+      <div style="display:flex;gap:10px;">
+        <button id="btn-close-police-case" class="cyber-btn primary" style="flex:1;">✓ CLOSE CASE FILES</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ========================================================================= -->
   <!-- 2. CITY HALL 2D ISOMETRIC PLANNING MAP / BUSINESS PORTFOLIO MAP HUD       -->
   <!-- ========================================================================= -->
@@ -259,6 +291,36 @@
           <span class="hud-label">NET WORTH</span>
           <span id="bm-hud-networth" class="hud-value" style="color:#e879f9;">$30,000</span>
         </div>
+      </div>
+
+      <!-- Police Chief Crime Command Map Top HUD Group -->
+      <div id="police-top-hud-stats" class="hud-group hidden">
+        <div class="hud-stat">
+          <span class="hud-label">POLICE CHIEF</span>
+          <span id="police-hud-name" class="hud-value" style="color:#93c5fd;">CHIEF MERCER</span>
+        </div>
+        <div class="hud-stat" title="Credibility Currency — earned by jailing repeat offenders and exposing corruption">
+          <span class="hud-label">CREDIBILITY</span>
+          <span id="police-hud-credibility" class="hud-value" style="color:#38bdf8;">★ 50</span>
+        </div>
+        <div class="hud-stat" title="Personal Funds Currency — salary and off-the-books bribes">
+          <span class="hud-label">PERSONAL FUNDS</span>
+          <span id="police-hud-funds" class="hud-value money">$5,000</span>
+        </div>
+        <div class="hud-stat" title="Available / Total Officers across all operational Police Stations">
+          <span class="hud-label">OFFICER STAFF</span>
+          <span id="police-hud-staff" class="hud-value" style="color:#4ade80;">6 / 6 READY</span>
+        </div>
+        <div class="hud-stat" title="Citywide Average Crime Rate & Control Grade">
+          <span class="hud-label">CRIME / GRADE</span>
+          <div>
+            <span id="police-hud-crime" class="hud-value" style="color:#f43f5e;">0%</span>
+            <span id="police-hud-grade" class="hud-value" style="font-size:11px;color:#4ade80;margin-left:4px;">[A]</span>
+          </div>
+        </div>
+        <button id="btn-police-hud-cases" class="cyber-btn small primary" title="Open 4-Tab Investigation Case Files">
+          ⚖ CASES (0)
+        </button>
       </div>
 
       <div class="hud-group">
@@ -402,6 +464,57 @@
         </button>
       </div>
 
+      <!-- Police Chief Crime Command Card (shown in 2D Map when playing as Police Chief) -->
+      <div id="police-map-command-card" class="holo-card hidden">
+        <div class="card-title">
+          <span>🚓 CRIME COMMAND</span>
+          <span id="police-map-stations" style="color:#93c5fd;">1 STATION</span>
+        </div>
+        <div class="insp-row">
+          <span>Credibility (Currency 1):</span>
+          <strong id="police-map-credibility" style="color:#38bdf8;font-size:13px;">★ 50</strong>
+        </div>
+        <div class="insp-row">
+          <span>Personal Funds (Currency 2):</span>
+          <strong id="police-map-funds" style="color:#4ade80;font-size:13px;">$5,000</strong>
+        </div>
+        <div class="insp-row">
+          <span>Officer Staff (Avail / Total):</span>
+          <strong id="police-map-staff" style="color:#fde047;">6 / 6</strong>
+        </div>
+        <div class="insp-row">
+          <span>Patrolling / Investigating:</span>
+          <span><strong id="police-map-patrol-count" style="color:#38bdf8;">0</strong> / <strong id="police-map-inv-count" style="color:#f59e0b;">0</strong></span>
+        </div>
+        <div class="insp-row">
+          <span>City Crime / Coverage:</span>
+          <span><strong id="police-map-avg-crime" style="color:#f43f5e;">0%</strong> • <strong id="police-map-coverage" style="color:#38bdf8;">0% COV</strong></span>
+        </div>
+        <div class="insp-row">
+          <span>Grade / 2-Yr Crackdowns:</span>
+          <span><strong id="police-map-grade" style="color:#4ade80;">GRADE A</strong> • <strong id="police-map-zones-count" style="color:#4ade80;">0</strong></span>
+        </div>
+
+        <div style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(56,189,248,0.2);">
+          <div style="font-size:9.5px;color:#94a3b8;margin-bottom:4px;letter-spacing:0.6px;">MAP CLICK MODE:</div>
+          <div style="display:flex;gap:4px;">
+            <button class="cyber-btn small primary" data-police-click-mode="popup" style="flex:1;padding:4px 3px;font-size:9.5px;">📋 INSPECT</button>
+            <button class="cyber-btn small" data-police-click-mode="patrol" style="flex:1;padding:4px 3px;font-size:9.5px;">🛣 PLOT BEAT</button>
+            <button class="cyber-btn small" data-police-click-mode="investigate" style="flex:1;padding:4px 3px;font-size:9.5px;">🔍 DETECTIVE</button>
+          </div>
+        </div>
+
+        <button id="btn-police-open-cases" class="cyber-btn small accent" style="width:100%;margin-top:7px;">
+          ⚖ CASE FILES (0 READY)
+        </button>
+
+        <div style="font-size:9.5px;color:#93c5fd;margin-top:8px;margin-bottom:3px;font-weight:700;">ACTIVE BEATS & DETECTIVES:</div>
+        <div id="police-assignments-list" style="max-height:120px;overflow-y:auto;border-top:1px solid rgba(56,189,248,0.2);padding-top:3px;"></div>
+
+        <div style="font-size:9.5px;color:#4ade80;margin-top:7px;margin-bottom:3px;font-weight:700;">2-YEAR CRACKDOWN ZONES (-20%):</div>
+        <div id="police-crackdowns-list" style="max-height:76px;overflow-y:auto;border-top:1px solid rgba(74,222,128,0.2);padding-top:3px;"></div>
+      </div>
+
       <div class="holo-card">
         <div class="card-title">
           <span>SECTOR TELEMETRY</span>
@@ -440,6 +553,19 @@
     <!-- SMALL HOVER SQUARE COORDINATE POPUP (x1,y1 bottom-left to x56,y56 top-right) -->
     <div id="hover-square-popup" class="hover-square-popup hidden">(x1,y1)</div>
 
+    <!-- POLICE CHIEF PATROL BEAT WAYPOINT BUILDER BAR (Station -> Road Waypoints -> Same Station) -->
+    <div id="police-beat-builder-bar" class="police-beat-builder-bar hidden">
+      <div class="beat-builder-info">
+        <div id="beat-builder-step" class="beat-builder-title">🛣 PLOT PATROL BEAT: CLICK ANY POLICE STATION TO START</div>
+        <div id="beat-builder-stats" class="beat-builder-stats">Click road points along your beat, then click back on the SAME station to close the loop!</div>
+      </div>
+      <div class="beat-builder-actions">
+        <button id="btn-beat-undo" class="cyber-btn small" disabled>↩ UNDO POINT</button>
+        <button id="btn-beat-complete" class="cyber-btn small accent" disabled>✓ RETURN TO STATION &amp; LAUNCH</button>
+        <button id="btn-beat-cancel" class="cyber-btn small danger">✕ CANCEL</button>
+      </div>
+    </div>
+
     <!-- BOTTOM BUILD TOOLBAR -->
     <footer id="bottom-dock">
       <div id="tool-desc-banner">Select a category and structure to build. Click "🚶 EXIT CITY HALL" anytime to walk the streets as Mayor Charles!</div>
@@ -472,7 +598,7 @@
           <span class="role-tab-icon">🚓</span>
           <div class="role-tab-text">
             <span class="role-tab-title">Play as Police Chief</span>
-            <span class="role-tab-sub">Coming Soon</span>
+            <span class="role-tab-sub">Patrols, Cases & Crime Map</span>
           </div>
         </button>
         <button class="role-tab-btn" data-role-tab="journalist">
@@ -544,13 +670,38 @@
           </div>
         </div>
 
-        <!-- TAB 3: PLAY AS POLICE CHIEF (Coming Soon Placeholder) -->
+        <!-- TAB 3: PLAY AS POLICE CHIEF -->
         <div id="role-panel-police" class="role-tab-panel hidden">
-          <div class="cyber-badge" style="border-color:#60a5fa;color:#93c5fd;">PRECINCT COMMAND // COMING SOON</div>
-          <h1 class="game-title">POLICE CHIEF</h1>
-          <p class="game-subtitle">PRECINCT PATROLS, CRIME INVESTIGATION & CORRUPTION CRACKDOWNS</p>
-          <div style="background:rgba(15,23,42,0.8);border:1px solid #38bdf8;padding:18px;margin:16px 0;font-size:13px;color:#bae6fd;line-height:1.6;">
-            <strong>Play as Police Chief</strong> is currently in development! Soon you will dispatch patrol cruisers, investigate corrupt syndicates, and keep order on the streets while the AI Mayor and Business Tycoons operate across Metrovale.
+          <div class="cyber-badge" style="border-color:#60a5fa;color:#93c5fd;">PRECINCT COMMAND // LAW ENFORCEMENT & INTEL</div>
+          <h1 id="start-police-title" class="game-title" style="color:#93c5fd;">CHIEF MERCER</h1>
+          <p class="game-subtitle">BALANCE 1-WEEK STREET PATROLS & DETECTIVE INVESTIGATIONS WHILE AI MAYOR & AI BUSINESS MAN RUN THE CITY</p>
+
+          <div class="mayor-name-setup">
+            <label for="input-police-name" class="mayor-name-label">NAME YOUR POLICE CHIEF:</label>
+            <input id="input-police-name" class="mayor-name-input" type="text" value="Mercer" maxlength="22" placeholder="Enter Police Chief Name..." />
+          </div>
+
+          <div class="mayor-name-setup" style="margin-top:-6px;">
+            <label for="select-police-ai-mayor" class="mayor-name-label">AI MAYOR ALIGNMENT:</label>
+            <select id="select-police-ai-mayor" class="mayor-name-input" style="width:210px;cursor:pointer;">
+              <option value="random" selected>Random Disposition</option>
+              <option value="good">Honest / Reformer Mayor</option>
+              <option value="corrupt">Corrupt Mayor</option>
+            </select>
+          </div>
+
+          <div class="mayor-name-setup" style="margin-top:-6px;">
+            <label for="select-police-ai-bm" class="mayor-name-label">AI BUSINESS MAN ALIGNMENT:</label>
+            <select id="select-police-ai-bm" class="mayor-name-input" style="width:210px;cursor:pointer;">
+              <option value="random" selected>Random Disposition</option>
+              <option value="good">Good / Ethical Business Man</option>
+              <option value="corrupt">Corrupt Business Man</option>
+            </select>
+          </div>
+
+          <div class="menu-btn-stack">
+            <button id="btn-start-police-showcase" class="cyber-btn accent">🛡 START AT PRECINCT HQ IN METROVALE (SHOWCASE)</button>
+            <button id="btn-start-police-new" class="cyber-btn primary">🏗 START IN NEW DEVELOPING CITY (AI MAYOR & BUSINESS MAN)</button>
           </div>
         </div>
 
@@ -564,9 +715,10 @@
           </div>
         </div>
 
-        <!-- Shared Utility Buttons (Load/Save, Sound, Scenarios) -->
+        <!-- Shared Utility Buttons (Load/Save, Options, Sound, Scenarios) -->
         <div class="menu-btn-stack" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(56,189,248,0.25);">
           <button id="btn-open-load" class="cyber-btn">⛁ LOAD / SAVE GAME (3 MEMORY SLOTS)</button>
+          <button id="btn-start-options" class="cyber-btn">⚙ OPTIONS (NIGHT / DAY / CYCLE)</button>
           <button id="btn-sound-toggle" class="cyber-btn">SOUND SYNTH: ONLINE [ON]</button>
           <button id="btn-scenarios" class="cyber-btn">❖ SCENARIOS [COMING SOON]</button>
         </div>
@@ -589,12 +741,20 @@
     </div>
   </div>
 
-  <!-- ==================== IN-GAME OPTIONS MODAL ==================== -->
+  <!-- ==================== OPTIONS MODAL ==================== -->
   <div id="options-modal" class="modal-overlay hidden">
-    <div class="start-menu-box" style="width:min(460px, 92vw);">
+    <div class="start-menu-box" style="width:min(480px, 92vw);">
       <div class="cyber-badge">SYSTEM CONFIGURATION</div>
       <h2 style="margin-bottom:16px;color:#fff;letter-spacing:2px;">OPTIONS</h2>
       <div class="menu-btn-stack" style="margin-bottom:14px;">
+        <div style="text-align:left;background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.35);border-radius:6px;padding:10px;">
+          <div style="font-size:10.5px;font-weight:800;color:#7dd3fc;letter-spacing:1px;margin-bottom:8px;">STREET LIGHTING MODE:</div>
+          <div style="display:flex;gap:6px;">
+            <button id="btn-opt-light-night" class="cyber-btn small active-neon" style="flex:1;">🌙 NIGHT MODE</button>
+            <button id="btn-opt-light-day" class="cyber-btn small" style="flex:1;">☀ DAY MODE</button>
+            <button id="btn-opt-light-cycle" class="cyber-btn small" style="flex:1;">🌗 DAY/NIGHT CYCLE</button>
+          </div>
+        </div>
         <button id="btn-opt-sound" class="cyber-btn">🔊 SOUND SYNTH: ONLINE [ON]</button>
         <button id="btn-opt-moonwalk" class="cyber-btn">🚶 MOONWALK MODE: OFF</button>
       </div>
@@ -626,6 +786,7 @@
 
   <script src="js/config.js"></script>
   <script src="js/audio.js"></script>
+  <script src="js/police_cases.js"></script>
   <script src="js/world.js"></script>
   <script src="js/entities.js"></script>
   <script src="js/renderer.js"></script>
