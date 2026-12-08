@@ -623,6 +623,8 @@ class CityWorld {
           best = {
             originX: x,
             originY: y,
+            cx,
+            cy,
             size: sz,
             x: x + Math.floor(sz * 0.5),
             y: y + sz - 1
@@ -632,7 +634,7 @@ class CityWorld {
     }
 
     if (best) return best;
-    return { originX: ch.x - 2, originY: ch.y - 1, size: 2, x: ch.x - 2, y: ch.y };
+    return { originX: ch.x - 2, originY: ch.y - 1, cx: ch.x - 1.5, cy: ch.y - 0.5, size: 2, x: ch.x - 2, y: ch.y };
   }
 
   resetPoliceChiefState() {

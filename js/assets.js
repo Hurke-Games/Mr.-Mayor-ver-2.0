@@ -337,70 +337,165 @@ function loadGameSprites(onComplete, onProgress) {
     'Girl4': 'sprites/Animation frames/Girl4.png'
   };
 
-  const buildingKeys = Object.keys(manifest);
-  const mayorKeys = Object.keys(mayorManifest);
-  const vehicleKeys = Object.keys(vehicleManifest);
-  const pedestrianKeys = Object.keys(pedestrianManifest);
-  const total = buildingKeys.length + mayorKeys.length + vehicleKeys.length + pedestrianKeys.length;
-  let loadedCount = 0;
+  const entries = new Map();
+  const registerEntry = (category, key, url, store) => {
+    const img = new Image();
+    store[key] = img;
+    entries.set(`${category}:${key}`, { category, key, url, img, status: 'pending', callbacks: [] });
+  };
 
-  const checkDone = () => {
-    loadedCount++;
-    if (onProgress) onProgress(loadedCount, total);
-    if (loadedCount >= total) {
-      if (!SPRITES.mayor['R'] || !SPRITES.mayor['R'].naturalWidth) {
-        SPRITES.mayor['R'] = SPRITES.mayor['R_fallback'];
+  Object.keys(manifest).forEach(key => registerEntry('buildings', key, manifest[key], SPRITES.buildings));
+  Object.keys(mayorManifest).forEach(key => registerEntry('mayor', key, mayorManifest[key], SPRITES.mayor));
+  Object.keys(vehicleManifest).forEach(key => registerEntry('vehicles', key, vehicleManifest[key], SPRITES.vehicles));
+  Object.keys(pedestrianManifest).forEach(key => registerEntry('pedestrians', key, pedestrianManifest[key], SPRITES.pedestrians));
+
+  const isDeferredKey = (category, key) => {
+    if (category !== 'buildings') return false;
+    return key.startsWith('indoor_') || key.endsWith('_day');
+  };
+
+  const criticalEntries = [];
+  const bgQueue = [];
+  for (const entry of entries.values()) {
+    if (isDeferredKey(entry.category, entry.key)) bgQueue.push(entry);
+    else criticalEntries.push(entry);
+  }
+
+  const loadEntry = (entry, onDone) => {
+    if (entry.status === 'loaded' || entry.status === 'error') {
+      if (onDone) onDone();
+      return;
+    }
+    if (onDone) entry.callbacks.push(onDone);
+    if (entry.status === 'loading') return;
+
+    entry.status = 'loading';
+    const finish = (ok) => {
+      entry.status = ok ? 'loaded' : 'error';
+      const cbs = entry.callbacks.splice(0);
+      cbs.forEach(cb => { try { cb(entry); } catch (_) {} });
+    };
+
+    entry.img.onload = () => finish(true);
+    entry.img.onerror = () => {
+      if (entry.category === 'mayor' && entry.key === 'R' && !entry.img.datasetFallbackTried) {
+        entry.img.datasetFallbackTried = true;
+        entry.img.src = 'sprites/Characters/Mr Mayor/R.jpg';
+        return;
       }
-      SPRITES.loaded = true;
-      if (onComplete) onComplete();
+      console.warn(`[Sprite Missing] Could not load ${entry.url}.`);
+      finish(false);
+    };
+    entry.img.src = entry.url;
+  };
+
+  // Gentle background queue (concurrency = 3) for deferred indoor & _day sprites
+  let bgStarted = false;
+  let activeBg = 0;
+  const maxBgConcurrency = 3;
+  const pumpBgQueue = () => {
+    if (!bgStarted) return;
+    while (activeBg < maxBgConcurrency && bgQueue.length > 0) {
+      const next = bgQueue.shift();
+      if (!next || next.status === 'loaded' || next.status === 'error' || next.status === 'loading') continue;
+      activeBg++;
+      loadEntry(next, () => {
+        activeBg = Math.max(0, activeBg - 1);
+        pumpBgQueue();
+      });
     }
   };
 
-  buildingKeys.forEach(key => {
-    const img = new Image();
-    img.src = manifest[key];
-    img.onload = checkDone;
-    img.onerror = () => {
-      console.warn(`[Sprite Missing] Could not load ${manifest[key]}.`);
-      checkDone();
-    };
-    SPRITES.buildings[key] = img;
-  });
+  const promoteBuildingKeys = (keys = []) => {
+    for (let i = keys.length - 1; i >= 0; i--) {
+      const entry = entries.get(`buildings:${keys[i]}`);
+      if (!entry || entry.status !== 'pending') continue;
+      const idx = bgQueue.indexOf(entry);
+      if (idx >= 0) bgQueue.splice(idx, 1);
+      bgQueue.unshift(entry);
+    }
+    if (bgStarted) pumpBgQueue();
+  };
 
-  mayorKeys.forEach(key => {
-    const img = new Image();
-    img.src = mayorManifest[key];
-    img.onload = checkDone;
-    img.onerror = () => {
-      if (key === 'R') {
-        // Fallback to R.jpg if R.png is not present
-        img.src = 'sprites/Characters/Mr Mayor/R.jpg';
+  window.spriteLoader = {
+    startBackgroundQueue: () => {
+      if (bgStarted) return;
+      bgStarted = true;
+      pumpBgQueue();
+    },
+    prioritizeLighting: (mode) => {
+      if (mode === 'day' || mode === 'cycle') {
+        const dayKeys = [];
+        for (const e of entries.values()) {
+          if (e.category === 'buildings' && e.key.endsWith('_day') && !e.key.startsWith('indoor_')) {
+            dayKeys.push(e.key);
+          }
+        }
+        promoteBuildingKeys(dayKeys);
       }
-      checkDone();
-    };
-    SPRITES.mayor[key] = img;
-  });
+    },
+    prioritizeRole: (role, lightingMode = 'night') => {
+      const keys = [];
+      if (role === 'police') keys.push('indoor_police_hq', 'indoor_police_hq_day');
+      else if (role === 'journalist') keys.push('indoor_news_hq', 'indoor_news_hq_day');
+      else if (role === 'businessman') {
+        keys.push('indoor_bm_home_poor', 'indoor_bm_home_mid', 'indoor_bm_home_rich',
+          'indoor_bm_home_poor_day', 'indoor_bm_home_mid_day', 'indoor_bm_home_rich_day');
+      } else {
+        keys.push('indoor_mayor_office', 'indoor_mayor_office_day');
+      }
+      if (lightingMode === 'day' || lightingMode === 'cycle') {
+        for (const e of entries.values()) {
+          if (e.category === 'buildings' && e.key.endsWith('_day') && !e.key.startsWith('indoor_')) {
+            keys.push(e.key);
+          }
+        }
+      }
+      promoteBuildingKeys(keys);
+    },
+    isReady: (key) => {
+      const entry = entries.get(`buildings:${key}`);
+      if (!entry) return true;
+      return entry.status === 'loaded' || entry.status === 'error';
+    },
+    ensureSpriteLoaded: (key, cb) => {
+      const entry = entries.get(`buildings:${key}`);
+      if (!entry || entry.status === 'loaded' || entry.status === 'error') {
+        if (cb) cb();
+        return;
+      }
+      const idx = bgQueue.indexOf(entry);
+      if (idx >= 0) bgQueue.splice(idx, 1);
+      loadEntry(entry, cb);
+    },
+    getStats: () => ({
+      total: entries.size,
+      critical: criticalEntries.length,
+      deferredRemaining: bgQueue.length
+    })
+  };
 
-  vehicleKeys.forEach(key => {
-    const img = new Image();
-    img.src = vehicleManifest[key];
-    img.onload = checkDone;
-    img.onerror = () => {
-      console.warn(`[Sprite Missing] Could not load ${vehicleManifest[key]}.`);
-      checkDone();
-    };
-    SPRITES.vehicles[key] = img;
-  });
+  // Tier 1: Load critical boot sprites with 0-100% progress callback
+  const total = criticalEntries.length;
+  let loadedCount = 0;
+  if (total === 0) {
+    SPRITES.loaded = true;
+    if (onComplete) onComplete();
+    return;
+  }
 
-  pedestrianKeys.forEach(key => {
-    const img = new Image();
-    img.src = pedestrianManifest[key];
-    img.onload = checkDone;
-    img.onerror = () => {
-      console.warn(`[Sprite Missing] Could not load ${pedestrianManifest[key]}.`);
-      checkDone();
-    };
-    SPRITES.pedestrians[key] = img;
+  criticalEntries.forEach(entry => {
+    loadEntry(entry, () => {
+      loadedCount++;
+      if (onProgress) onProgress(loadedCount, total);
+      if (loadedCount >= total) {
+        if (!SPRITES.mayor['R'] || !SPRITES.mayor['R'].naturalWidth) {
+          SPRITES.mayor['R'] = SPRITES.mayor['R_fallback'];
+        }
+        SPRITES.loaded = true;
+        if (onComplete) onComplete();
+      }
+    });
   });
 }
 

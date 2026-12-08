@@ -36,6 +36,7 @@ window.addEventListener('DOMContentLoaded', () => {
     window.streetView = streetView;
 
     ui = new GameUI(world, entities, renderer, streetView);
+    if (window.spriteLoader) window.spriteLoader.startBackgroundQueue();
     setLoadPct(100, 'Ready!');
     const loadScreen = document.getElementById('game-loading-overlay');
     if (loadScreen) {

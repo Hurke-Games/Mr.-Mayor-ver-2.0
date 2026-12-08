@@ -41,6 +41,7 @@ class IsoRenderer {
   }
 
   centerCameraOn(gx, gy) {
+    if (!Number.isFinite(gx) || !Number.isFinite(gy)) return;
     const iso = this.gridToIso(gx, gy);
     this.camX = -iso.x;
     this.camY = -iso.y;

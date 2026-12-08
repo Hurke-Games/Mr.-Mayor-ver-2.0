@@ -5212,10 +5212,12 @@ class StreetExplorationView {
     if (mode === 'day') {
       this.lightingMode = 'day';
       this.daylightMode = true;
+      if (window.spriteLoader) window.spriteLoader.prioritizeLighting('day');
     } else if (mode === 'cycle') {
       this.lightingMode = 'cycle';
       this.dayNightStartTime = Date.now();
       this.daylightMode = false;
+      if (window.spriteLoader) window.spriteLoader.prioritizeLighting('cycle');
     } else {
       this.lightingMode = 'night';
       this.daylightMode = false;
@@ -6293,7 +6295,8 @@ class StreetExplorationView {
 
   // ==================== LAYER 4: SKY BACKDROP (Parallax: 0.05x) ====================
   drawSkyAndBlueprintGrid(ctx, W, H, groundY) {
-    const skyKey = this.daylightMode && window.SPRITES?.buildings['bg_sky_day']?.complete
+    const skyDay = window.SPRITES?.buildings['bg_sky_day'];
+    const skyKey = this.daylightMode && skyDay?.complete && skyDay.naturalWidth > 0
       ? 'bg_sky_day'
       : 'bg_sky';
     const bgSky = window.SPRITES?.buildings[skyKey];
@@ -6313,7 +6316,8 @@ class StreetExplorationView {
 
   // ==================== LAYER 3: DISTANT SKYLINE (Parallax: 0.18x) ====================
   drawFarSkylineParallax(ctx, W, H, groundY) {
-    const skylineKey = this.daylightMode && window.SPRITES?.buildings['bg_skyline_far_day']?.complete
+    const skylineDay = window.SPRITES?.buildings['bg_skyline_far_day'];
+    const skylineKey = this.daylightMode && skylineDay?.complete && skylineDay.naturalWidth > 0
       ? 'bg_skyline_far_day'
       : 'bg_skyline_far';
     const bgSkyline = window.SPRITES?.buildings[skylineKey];
@@ -6350,9 +6354,11 @@ class StreetExplorationView {
 
   // ==================== LAYER 2A: ELEVATED TRAIN VIADUCT (Parallax: 0.35x) ====================
   drawElevatedTrainParallax(ctx, W, H, groundY) {
-    const viaductKey = this.daylightMode && window.SPRITES?.buildings['bg_train_day']?.complete
+    const trainDay = window.SPRITES?.buildings['bg_train_day'];
+    const viaduct = window.SPRITES?.buildings['bg_train_viaduct'];
+    const viaductKey = this.daylightMode && trainDay?.complete && trainDay.naturalWidth > 0
       ? 'bg_train_day'
-      : (window.SPRITES?.buildings['bg_train_viaduct']?.complete ? 'bg_train_viaduct' : 'bg_train');
+      : (viaduct?.complete && viaduct.naturalWidth > 0 ? 'bg_train_viaduct' : 'bg_train');
     const bgTrain = window.SPRITES?.buildings[viaductKey];
     const parallaxFactor = 0.35;
     const parallaxX = -(this.cameraX * parallaxFactor);

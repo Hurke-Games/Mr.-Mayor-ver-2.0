@@ -83,12 +83,41 @@ class GameUI {
   }
 
   setGameMode(mode) {
-    this.mode = mode;
     const isStreet = mode === 'street';
     const isIndoor = mode === 'indoor';
     const isBM = this.world.playerRole === 'businessman';
     const isPolice = this.world.playerRole === 'police';
     const isJournalist = this.world.playerRole === 'journalist';
+
+    if (isIndoor) {
+      this._cancelledIndoorJump = false;
+      const baseIndoorKey = isBM
+        ? this.streetView.getBusinessHomeSpriteKey()
+        : (isPolice ? 'indoor_police_hq' : (isJournalist ? 'indoor_news_hq' : 'indoor_mayor_office'));
+      const activeIndoorKey = (this.streetView.daylightMode && window.spriteLoader)
+        ? `${baseIndoorKey}_day`
+        : baseIndoorKey;
+      const keyToWait = (window.spriteLoader && !window.spriteLoader.isReady(activeIndoorKey))
+        ? activeIndoorKey
+        : ((window.spriteLoader && !window.spriteLoader.isReady(baseIndoorKey)) ? baseIndoorKey : null);
+      if (keyToWait && window.spriteLoader) {
+        if (typeof this.streetView.showStreetToast === 'function') {
+          this.streetView.showStreetToast('⏳ Loading interior scene...', 'info', 2500);
+        }
+        window.spriteLoader.ensureSpriteLoaded(keyToWait, () => {
+          if (!this._cancelledIndoorJump) this.setGameMode('indoor');
+        });
+        return;
+      }
+    } else {
+      this._cancelledIndoorJump = true;
+    }
+
+    if (window.spriteLoader) {
+      window.spriteLoader.prioritizeRole(this.world.playerRole, this.streetView?.lightingMode || 'night');
+    }
+
+    this.mode = mode;
     this.streetView.active = isStreet || isIndoor;
     this.streetView.indoorLocation = isIndoor ? (isBM ? 'business_home' : (isPolice ? 'police_hq' : (isJournalist ? 'news_hq' : 'mayor_office'))) : null;
 
