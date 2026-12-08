@@ -71,16 +71,19 @@ class StreetExplorationView {
     this.hoveredCorner = null;
     this.inspectedBuildingModal = null;
 
-    // Indoor Location state ('mayor_office' or 'business_home' between City Map and Street View)
-    this.indoorLocation = null; // null = outdoors on street, 'mayor_office' | 'business_home'
+    // Indoor Location state ('mayor_office', 'business_home', or 'police_hq' between City Map and Street View)
+    this.indoorLocation = null; // null = outdoors on street, 'mayor_office' | 'business_home' | 'police_hq'
     this.indoorMayorX = 0.50;   // Normalized X position across the bottom floor (0.08 .. 0.91)
-    this.indoorHoveredTarget = null; // 'wall_map' | 'advisor' | 'exit_door' | 'bm_left_door' | 'bm_tablet' | 'bm_right_door' | null
+    this.indoorHoveredTarget = null;
     this.advisorActiveTab = 'happiness'; // 'happiness' (Tab 1) | 'campaign' (Tab 2)
     this.bmTabletTab = 'main'; // 'main' | 'politics' | 'police' | 'media'
     this.mayorCommunityTab = 'main'; // 'main' | 'commerce' | 'police' | 'pr'
+    this.policeDeskTab = 'main'; // 'main' | 'mayor' | 'businessman' | 'journalist'
     this.onOpenCityMap = null;
     this.onExitToStreet = null;
     this.onEnterBusinessHome = null;
+    this.onEnterPoliceHQ = null;
+    this.onOpenPoliceCases = null;
 
     this.bindEvents();
     this.syncFromCityHall();
@@ -231,33 +234,124 @@ class StreetExplorationView {
     this.initAmbientEntities();
   }
 
+  // Spawn Journalist on Main Street directly outside <City Name> News HQ
+  syncFromNewsHQ() {
+    const hq = this.world.findNewsHQ();
+    const ox = hq.originX ?? hq.x;
+    const oy = hq.originY ?? hq.y;
+    const sz = hq.size || 2;
+    const candidates = [
+      { rx: ox + Math.min(1, sz - 1), ry: oy + sz, heading: 0, side: 1 },
+      { rx: ox, ry: oy + sz, heading: 0, side: 1 },
+      { rx: ox + sz, ry: oy + Math.min(1, sz - 1), heading: 3, side: 1 },
+      { rx: ox - 1, ry: oy + Math.min(1, sz - 1), heading: 1, side: 1 }
+    ];
+    let found = false;
+    for (const c of candidates) {
+      const nt = this.world.getTile(c.rx, c.ry);
+      if (this.world.isRoadSurface(nt)) {
+        this.streetOrigin = { x: c.rx, y: c.ry };
+        this.heading = c.heading;
+        this.streetSide = c.side;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      this.syncOutsideTile(hq.x, hq.y);
+      return;
+    }
+    this.crossingStreet = false;
+    this.crossProgress = 0;
+    this.mayorX = 0;
+    this.cameraX = 0;
+    this.mayorFrame = 'R';
+    this.mayorLastDir = 'R';
+    this.mayorWalkIndex = 0;
+    this.mayorAnimTimer = 0;
+    this.mayorTransitionQueue = [];
+    this.prevMoveDir = 0;
+    this.lastWalkDir = 1;
+    this.lastKeyPressed = 'R';
+    this.idleTime = 1.0;
+    this.rebuildStreetCorridor();
+    this.initAmbientEntities();
+  }
+
   syncOutsideTile(gx, gy) {
     let roadX = gx;
-    let roadY = gy - 1;
+    let roadY = gy;
     this.heading = 0;
     this.streetSide = -1;
     let foundRoad = false;
 
-    const candidates = [
-      // Road immediately North of tile (walk East/West with heading=0, looking South at tile via side=-1)
-      { rx: gx, ry: gy - 1, heading: 0, side: -1 },
-      // Road immediately South of tile (walk East/West with heading=0, looking North at tile via side=1)
-      { rx: gx, ry: gy + 1, heading: 0, side: 1 },
-      // Road immediately West of tile (walk South/North with heading=1, looking East at tile via side=1)
-      { rx: gx - 1, ry: gy, heading: 1, side: 1 },
-      // Road immediately East of tile (walk North/South with heading=3, looking West at tile via side=1)
-      { rx: gx + 1, ry: gy, heading: 3, side: 1 }
-    ];
+    const targetTile = this.world.getTile(gx, gy);
 
-    for (const c of candidates) {
-      const nt = this.world.getTile(c.rx, c.ry);
-      if (this.world.isRoadSurface(nt)) {
-        roadX = c.rx;
-        roadY = c.ry;
-        this.heading = c.heading;
-        this.streetSide = c.side;
-        foundRoad = true;
-        break;
+    // 1. If the player clicked directly on a Road / Street tile, drop them right onto that street!
+    if (this.world.isRoadSurface(targetTile)) {
+      const hasEW = this.world.isRoadSurface(this.world.getTile(gx - 1, gy)) || this.world.isRoadSurface(this.world.getTile(gx + 1, gy));
+      const hasNS = this.world.isRoadSurface(this.world.getTile(gx, gy - 1)) || this.world.isRoadSurface(this.world.getTile(gx, gy + 1));
+      roadX = gx;
+      roadY = gy;
+      this.heading = hasEW ? 0 : (hasNS ? 1 : 0);
+      this.streetSide = -1;
+      foundRoad = true;
+    }
+
+    // 2. Otherwise search adjacent roads around the full building footprint (handles 2x2 landmarks & L3/L4 towers!)
+    if (!foundRoad) {
+      const b = targetTile?.building;
+      const ox = b ? (b.originX ?? gx) : gx;
+      const oy = b ? (b.originY ?? gy) : gy;
+      const sz = b ? (b.size || 1) : 1;
+
+      const candidates = [];
+      for (let dy = 0; dy < sz; dy++) {
+        for (let dx = 0; dx < sz; dx++) {
+          const tx = ox + dx;
+          const ty = oy + dy;
+          candidates.push(
+            { rx: tx, ry: ty - 1, heading: 0, side: -1 },
+            { rx: tx, ry: ty + 1, heading: 0, side: 1 },
+            { rx: tx - 1, ry: ty, heading: 1, side: 1 },
+            { rx: tx + 1, ry: ty, heading: 3, side: 1 }
+          );
+        }
+      }
+
+      for (const c of candidates) {
+        const nt = this.world.getTile(c.rx, c.ry);
+        if (this.world.isRoadSurface(nt)) {
+          roadX = c.rx;
+          roadY = c.ry;
+          this.heading = c.heading;
+          this.streetSide = c.side;
+          foundRoad = true;
+          break;
+        }
+      }
+    }
+
+    // 3. Fallback: nearest road within radius 5 so clicking inner tiles still teleports nearby
+    if (!foundRoad) {
+      let bestDist = Infinity;
+      for (let r = 1; r <= 5 && !foundRoad; r++) {
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            const nt = this.world.getTile(gx + dx, gy + dy);
+            if (!this.world.isRoadSurface(nt)) continue;
+            const d = Math.hypot(dx, dy);
+            if (d < bestDist) {
+              bestDist = d;
+              roadX = gx + dx;
+              roadY = gy + dy;
+              const hasEW = this.world.isRoadSurface(this.world.getTile(roadX - 1, roadY)) || this.world.isRoadSurface(this.world.getTile(roadX + 1, roadY));
+              this.heading = hasEW ? 0 : 1;
+              this.streetSide = -1;
+              foundRoad = true;
+            }
+          }
+        }
       }
     }
 
@@ -351,9 +445,11 @@ class StreetExplorationView {
       }
     }
 
-    // Fallback walkable block if the player hasn't built roads yet in a brand-new city
-    if (maxS - minS < 4) {
-      for (let s = -4; s <= 4; s++) {
+    // Only use a small walkable fallback if the player is NOT standing on any road tile (brand-new unbuilt city).
+    // When on an actual road, strictly trace connected road tiles so Street View matches the 2D City Map 1:1!
+    const originIsRoad = this.world.isRoadSurface(this.world.getTile(this.streetOrigin.x, this.streetOrigin.y));
+    if (!originIsRoad && maxS - minS < 4) {
+      for (let s = -2; s <= 2; s++) {
         const rx = this.streetOrigin.x + fwd.dx * s;
         const ry = this.streetOrigin.y + fwd.dy * s;
         if (this.world.getTile(rx, ry)) {
@@ -372,16 +468,21 @@ class StreetExplorationView {
       const rx = this.streetOrigin.x + fwd.dx * s;
       const ry = this.streetOrigin.y + fwd.dy * s;
       const roadTile = this.world.getTile(rx, ry);
+      const tileIsRoad = this.world.isRoadSurface(roadTile);
 
       const bx = rx + fac.dx;
       const by = ry + fac.dy;
       const bTile = this.world.getTile(bx, by);
 
       const crossTile1 = this.world.getTile(rx + fac.dx, ry + fac.dy);
+      const crossTile2 = this.world.getTile(rx + fac.dx * 2, ry + fac.dy * 2);
       const crossIsStation = Boolean(crossTile1?.building?.id === 'railway_station');
-      const isCrossRoad = crossIsStation
-        ? this.world.isRoadSurface(this.world.getTile(rx + fac.dx * 2, ry + fac.dy * 2))
-        : this.world.isRoadSurface(crossTile1);
+      const crossStep1 = this.world.isRoadSurface(crossTile1);
+      const crossStep2 = this.world.isRoadSurface(crossTile2);
+      const sideLeftRoad = this.world.isRoadSurface(this.world.getTile(rx + fac.dx - fwd.dx, ry + fac.dy - fwd.dy));
+      const sideRightRoad = this.world.isRoadSurface(this.world.getTile(rx + fac.dx + fwd.dx, ry + fac.dy + fwd.dy));
+      const isParallelRoadStrip = !crossStep2 && (sideLeftRoad || sideRightRoad);
+      const isCrossRoad = tileIsRoad && (crossIsStation ? crossStep2 : (crossStep1 && !isParallelRoadStrip));
 
       this.slots.push({
         slotIndex: s,
@@ -415,7 +516,7 @@ class StreetExplorationView {
       const slot = this.slots[i];
       if (slot.isCrossStreet || slot.skipFacade) continue;
       const b = slot.building;
-      if (b && ((b.size && b.size > 1) || ['city_hall', 'school', 'university', 'railway_station', 'nuclear_plant', 'stadium', 'solar_plant', 'coal_plant', 'police'].includes(b.id))) {
+      if (b && ((b.size && b.size > 1) || ['city_hall', 'school', 'university', 'railway_station', 'nuclear_plant', 'stadium', 'solar_plant', 'coal_plant', 'police', 'news_hq'].includes(b.id))) {
         const maxSpan = Math.max(2, b.size || 2);
         let span = 1;
         while (i + span < this.slots.length) {
@@ -463,23 +564,232 @@ class StreetExplorationView {
       { x: -1150, dir: 1, speed: 125, kind: 'bus', frameIndex: 2, animTimer: 0.06 }
     ];
 
-    // Computer AI Mayor NPC walking the city streets when the player plays as Business Man
-    this.aiMayorNPC = {
-      x: 420,
-      dir: -1,
-      speed: 92,
-      walkIndex: 1,
-      animTimer: 0
-    };
+    // Keep AI Mayor, Business Man, Police Chief & Journalist roaming independently across the 2D city map
+    // (Never teleport them to follow the player when turning corners!)
+    this.ensureAIRoamingNPCs(false);
+    this.projectAIRoamingNPCsToCorridor();
+  }
 
-    // Computer AI Business Man NPC walking the city streets when the player plays as Mayor
-    this.aiBusinessmanNPC = {
-      x: -360,
-      dir: 1,
-      speed: 88,
-      walkIndex: 12,
-      animTimer: 0
+  getAllRoadTilesForAI() {
+    const roads = [];
+    for (let y = 0; y < this.world.size; y++) {
+      for (let x = 0; x < this.world.size; x++) {
+        const t = this.world.getTile(x, y);
+        if (this.world.isRoadSurface(t)) roads.push({ x, y });
+      }
+    }
+    return roads;
+  }
+
+  createAIRoamingNPC(role, speedTilesPerSec, walkStart, allRoads, usedKeys) {
+    // Pick a random valid road tile spread across the city (preferring distinct spots so AIs start doing their own thing)
+    let start = { x: this.streetOrigin?.x ?? 22, y: this.streetOrigin?.y ?? 24 };
+    if (allRoads.length > 0) {
+      let chosen = null;
+      for (let tries = 0; tries < 24; tries++) {
+        const cand = allRoads[Math.floor(Math.random() * allRoads.length)];
+        const k = `${cand.x},${cand.y}`;
+        if (!usedKeys.has(k)) {
+          chosen = cand;
+          break;
+        }
+      }
+      start = chosen || allRoads[Math.floor(Math.random() * allRoads.length)];
+      usedKeys.add(`${start.x},${start.y}`);
+    }
+    const npc = {
+      role,
+      gx: start.x,
+      gy: start.y,
+      fromX: start.x,
+      fromY: start.y,
+      toX: start.x,
+      toY: start.y,
+      progress: 1,
+      moveDirX: 0,
+      moveDirY: 0,
+      tilesPerSec: speedTilesPerSec,
+      pauseTimer: Math.random() * 1.6,
+      paused: false,
+      walkIndex: walkStart,
+      animTimer: 0,
+      onCurrentStreet: false,
+      x: 0,
+      dir: Math.random() < 0.5 ? 1 : -1
     };
+    this.pickNextAIRoadStep(npc);
+    return npc;
+  }
+
+  ensureAIRoamingNPCs(forceReset = false) {
+    const allRoads = this.getAllRoadTilesForAI();
+    const usedKeys = new Set();
+    const specs = [
+      { prop: 'aiMayorNPC', role: 'mayor', speed: 0.44, walk: 1 },
+      { prop: 'aiBusinessmanNPC', role: 'businessman', speed: 0.42, walk: 12 },
+      { prop: 'aiPoliceNPC', role: 'police', speed: 0.47, walk: 24 },
+      { prop: 'aiJournalistNPC', role: 'journalist', speed: 0.46, walk: 6 }
+    ];
+
+    for (const sp of specs) {
+      const existing = this[sp.prop];
+      const onValidRoad =
+        existing &&
+        Number.isFinite(existing.gx) &&
+        Number.isFinite(existing.gy) &&
+        (allRoads.length === 0 ||
+          this.world.isRoadSurface(this.world.getTile(Math.round(existing.gx), Math.round(existing.gy))));
+      if (forceReset || !existing || !onValidRoad) {
+        this[sp.prop] = this.createAIRoamingNPC(sp.role, sp.speed, sp.walk, allRoads, usedKeys);
+      } else {
+        usedKeys.add(`${Math.round(existing.gx)},${Math.round(existing.gy)}`);
+      }
+    }
+  }
+
+  pickNextAIRoadStep(npc) {
+    if (!npc) return;
+    const cx = Math.round(npc.toX ?? npc.gx);
+    const cy = Math.round(npc.toY ?? npc.gy);
+    npc.fromX = cx;
+    npc.fromY = cy;
+    npc.gx = cx;
+    npc.gy = cy;
+
+    const dirs = [
+      { dx: 1, dy: 0 },
+      { dx: -1, dy: 0 },
+      { dx: 0, dy: 1 },
+      { dx: 0, dy: -1 }
+    ];
+    const valid = dirs.filter(d => this.world.isRoadSurface(this.world.getTile(cx + d.dx, cy + d.dy)));
+
+    if (valid.length === 0) {
+      npc.toX = cx;
+      npc.toY = cy;
+      npc.progress = 1;
+      npc.pauseTimer = 2.0;
+      npc.paused = true;
+      return;
+    }
+
+    // Avoid immediate backtracking unless at a dead end
+    const nonReverse = valid.filter(d => !(d.dx === -npc.moveDirX && d.dy === -npc.moveDirY));
+    const pool = nonReverse.length > 0 ? nonReverse : valid;
+
+    let chosen = pool[0];
+    if (pool.length > 1) {
+      // At intersections: ~45% keep going straight (if possible), ~55% pick randomly among turns so they explore the whole city!
+      const straight = pool.find(d => d.dx === npc.moveDirX && d.dy === npc.moveDirY);
+      const turns = pool.filter(d => !(d.dx === npc.moveDirX && d.dy === npc.moveDirY));
+      if (straight && turns.length > 0) {
+        chosen = Math.random() < 0.45 ? straight : turns[Math.floor(Math.random() * turns.length)];
+      } else {
+        chosen = pool[Math.floor(Math.random() * pool.length)];
+      }
+    }
+
+    npc.moveDirX = chosen.dx;
+    npc.moveDirY = chosen.dy;
+    npc.toX = cx + chosen.dx;
+    npc.toY = cy + chosen.dy;
+    npc.progress = 0;
+  }
+
+  updateAIRoamingNPCs(dt) {
+    if (!dt || dt <= 0) return;
+    // Pause AI wandering while simulation is paused (e.g. during modals / interviews)
+    if (this.world.speed === 0) {
+      this.projectAIRoamingNPCsToCorridor();
+      return;
+    }
+    this.ensureAIRoamingNPCs(false);
+    const activeNpcs = [this.aiMayorNPC, this.aiBusinessmanNPC, this.aiPoliceNPC, this.aiJournalistNPC];
+    for (const npc of activeNpcs) {
+      if (!npc) continue;
+      if (npc.pauseTimer > 0) {
+        npc.pauseTimer -= dt;
+        npc.paused = true;
+        if (npc.pauseTimer <= 0) {
+          npc.pauseTimer = 0;
+          npc.paused = false;
+          this.pickNextAIRoadStep(npc);
+        }
+        continue;
+      }
+
+      npc.paused = false;
+      npc.progress += npc.tilesPerSec * dt;
+      if (npc.progress >= 1) {
+        npc.gx = npc.toX;
+        npc.gy = npc.toY;
+        // Occasionally pause briefly outside a building (~20% chance) as if inspecting/doing their job
+        const nearBld = [
+          this.world.getTile(npc.toX + 1, npc.toY),
+          this.world.getTile(npc.toX - 1, npc.toY),
+          this.world.getTile(npc.toX, npc.toY + 1),
+          this.world.getTile(npc.toX, npc.toY - 1)
+        ].some(t => t && t.building && t.building.category !== 'roads');
+        if (nearBld && Math.random() < 0.18) {
+          npc.pauseTimer = 1.6 + Math.random() * 2.4;
+          npc.paused = true;
+          npc.progress = 1;
+        } else {
+          this.pickNextAIRoadStep(npc);
+        }
+      } else {
+        npc.gx = npc.fromX + (npc.toX - npc.fromX) * npc.progress;
+        npc.gy = npc.fromY + (npc.toY - npc.fromY) * npc.progress;
+      }
+
+      npc.animTimer = (npc.animTimer || 0) + dt;
+      const npcFrameDur = 1 / 18;
+      while (npc.animTimer >= npcFrameDur) {
+        npc.animTimer -= npcFrameDur;
+        npc.walkIndex = ((npc.walkIndex || 1) % 36) + 1;
+      }
+    }
+    this.projectAIRoamingNPCsToCorridor();
+  }
+
+  projectAIRoamingNPCsToCorridor() {
+    const fwdVecs = [
+      { dx: 1, dy: 0 },
+      { dx: 0, dy: 1 },
+      { dx: -1, dy: 0 },
+      { dx: 0, dy: -1 }
+    ];
+    const facadeVecs = [
+      { dx: 0, dy: -1 },
+      { dx: 1, dy: 0 },
+      { dx: 0, dy: 1 },
+      { dx: -1, dy: 0 }
+    ];
+    const fwd = fwdVecs[this.heading] || fwdVecs[0];
+    const baseFac = facadeVecs[this.heading] || facadeVecs[0];
+    const minS = (this.minSlot ?? -4) - 0.5;
+    const maxS = (this.maxSlot ?? 4) + 0.5;
+
+    const activeNpcs = [this.aiMayorNPC, this.aiBusinessmanNPC, this.aiPoliceNPC, this.aiJournalistNPC];
+    for (const npc of activeNpcs) {
+      if (!npc || !Number.isFinite(npc.gx) || !Number.isFinite(npc.gy)) {
+        if (npc) npc.onCurrentStreet = false;
+        continue;
+      }
+      const dx = npc.gx - this.streetOrigin.x;
+      const dy = npc.gy - this.streetOrigin.y;
+      const alongS = dx * fwd.dx + dy * fwd.dy;
+      const perpDist = Math.abs(dx * baseFac.dx + dy * baseFac.dy);
+      if (perpDist < 0.45 && alongS >= minS && alongS <= maxS) {
+        npc.onCurrentStreet = true;
+        npc.x = alongS * this.slotWidth;
+        const dot = (npc.moveDirX || 0) * fwd.dx + (npc.moveDirY || 0) * fwd.dy;
+        if (dot > 0) npc.dir = 1;
+        else if (dot < 0) npc.dir = -1;
+      } else {
+        npc.onCurrentStreet = false;
+      }
+    }
   }
 
   bindEvents() {
@@ -502,6 +812,7 @@ class StreetExplorationView {
           this.triggerStreetCrossing(nearCw);
         }
       } else if (e.key === 'e' || e.key === 'E') {
+        if (e.repeat || this.isAnyModalOpen()) return;
         this.handleInteractKey();
       } else if (e.key === 'q' || e.key === 'Q') {
         if (!this.indoorLocation) {
@@ -568,6 +879,65 @@ class StreetExplorationView {
         return;
       }
 
+      if (this.indoorLocation === 'police_hq') {
+        if (this.indoorHoveredTarget === 'police_crime_map') {
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          if (this.onOpenCityMap) this.onOpenCityMap();
+          return;
+        }
+        if (this.indoorHoveredTarget === 'police_news') {
+          this.openNewsFeedModal();
+          return;
+        }
+        if (this.indoorHoveredTarget === 'police_desk') {
+          this.openPoliceHQCommandModal();
+          return;
+        }
+        if (this.indoorHoveredTarget === 'police_detective') {
+          if (window.cyberAudio) window.cyberAudio.playClick();
+          if (this.onOpenPoliceCases) this.onOpenPoliceCases();
+          return;
+        }
+        if (this.indoorHoveredTarget === 'police_exit_door') {
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          if (this.onExitToStreet) this.onExitToStreet();
+          return;
+        }
+        const clickNormX = mx / (this.canvas.width || 1);
+        if (Math.abs(clickNormX - this.indoorMayorX) > 0.02) {
+          this.mayorDir = clickNormX > this.indoorMayorX ? 1 : -1;
+          this.mayorFrame = this.mayorDir > 0 ? 'R' : 'L';
+        }
+        return;
+      }
+
+      if (this.indoorLocation === 'news_hq') {
+        if (this.indoorHoveredTarget === 'news_pulse_map') {
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          if (this.onOpenCityMap) this.onOpenCityMap();
+          return;
+        }
+        if (this.indoorHoveredTarget === 'news_monitor') {
+          this.openNewsFeedModal();
+          return;
+        }
+        if (this.indoorHoveredTarget === 'news_desk' || this.indoorHoveredTarget === 'news_board') {
+          this.openNewsroomCommandModal('main');
+          return;
+        }
+        if (this.indoorHoveredTarget === 'news_exit_door') {
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          if (this.onExitToStreet) this.onExitToStreet();
+          return;
+        }
+        const clickNormX = mx / (this.canvas.width || 1);
+        if (Math.abs(clickNormX - this.indoorMayorX) > 0.02) {
+          this.mayorDir = clickNormX > this.indoorMayorX ? 1 : -1;
+          this.mayorFrame = this.mayorDir > 0 ? 'R' : 'L';
+        }
+        return;
+      }
+
       if (this.indoorLocation === 'business_home') {
         if (this.indoorHoveredTarget === 'bm_left_door') {
           if (window.cyberAudio) window.cyberAudio.playUpgrade();
@@ -603,6 +973,11 @@ class StreetExplorationView {
       if (this.hoveredCorner) {
         if (window.cyberAudio) window.cyberAudio.playUpgrade();
         this.trigger90DegreeRotation(this.hoveredCorner.dir, this.hoveredCorner.slot);
+        return;
+      }
+
+      if (this.hoveredJournalistNPC) {
+        this.tryStartJournalistInterview(this.hoveredJournalistNPC);
         return;
       }
 
@@ -660,6 +1035,77 @@ class StreetExplorationView {
       return;
     }
 
+    if (this.indoorLocation === 'police_hq') {
+      const nx = mx / (W || 1);
+      const ny = my / (H || 1);
+      this.indoorHoveredTarget = null;
+      // Left Wall CRIME MAP screen
+      if (nx >= 0.010 && nx <= 0.168 && ny >= 0.215 && ny <= 0.605) {
+        this.indoorHoveredTarget = 'police_crime_map';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      // Left-Center Wall NEWS TV monitor
+      if (nx >= 0.174 && nx <= 0.288 && ny >= 0.270 && ny <= 0.435) {
+        this.indoorHoveredTarget = 'police_news';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      // Center Oak-and-Steel Chief's Precinct Desk
+      if (nx >= 0.365 && nx <= 0.648 && ny >= 0.545 && ny <= 0.865) {
+        this.indoorHoveredTarget = 'police_desk';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      // Right-Center Detective & Red-String Evidence Corkboard
+      if (nx >= 0.625 && nx <= 0.860 && ny >= 0.360 && ny <= 0.845) {
+        this.indoorHoveredTarget = 'police_detective';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      // Far-Right Steel EXIT Door
+      if (nx >= 0.892 && nx <= 0.998 && ny >= 0.250 && ny <= 0.900) {
+        this.indoorHoveredTarget = 'police_exit_door';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      this.canvas.style.cursor = 'default';
+      return;
+    }
+
+    if (this.indoorLocation === 'news_hq') {
+      const nx = mx / (W || 1);
+      const ny = my / (H || 1);
+      this.indoorHoveredTarget = null;
+      if (nx >= 0.012 && nx <= 0.168 && ny >= 0.210 && ny <= 0.650) {
+        this.indoorHoveredTarget = 'news_pulse_map';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      if (nx >= 0.176 && nx <= 0.296 && ny >= 0.268 && ny <= 0.435) {
+        this.indoorHoveredTarget = 'news_monitor';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      if (nx >= 0.355 && nx <= 0.648 && ny >= 0.560 && ny <= 0.860) {
+        this.indoorHoveredTarget = 'news_desk';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      if (nx >= 0.625 && nx <= 0.860 && ny >= 0.365 && ny <= 0.650) {
+        this.indoorHoveredTarget = 'news_board';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      if (nx >= 0.885 && nx <= 0.998 && ny >= 0.220 && ny <= 0.900) {
+        this.indoorHoveredTarget = 'news_exit_door';
+        this.canvas.style.cursor = 'pointer';
+        return;
+      }
+      this.canvas.style.cursor = 'default';
+      return;
+    }
+
     if (this.indoorLocation === 'business_home') {
       const nx = mx / (W || 1);
       const ny = my / (H || 1);
@@ -698,6 +1144,23 @@ class StreetExplorationView {
     this.hoveredDoorSlot = null;
     this.hoveredCorner = null;
     this.hoveredCrosswalkSlot = null;
+    this.hoveredJournalistNPC = null;
+
+    // Journalist Street View: hover passing AI NPCs currently on this street to click & interview
+    if (this.world.playerRole === 'journalist') {
+      const npcList = [
+        { role: 'mayor', npc: this.aiMayorNPC },
+        { role: 'businessman', npc: this.aiBusinessmanNPC },
+        { role: 'police', npc: this.aiPoliceNPC }
+      ];
+      for (const item of npcList) {
+        if (item.npc && item.npc.onCurrentStreet && Math.abs(worldMouseX - item.npc.x) < 58 && my > groundY - 175 && my < groundY + 30) {
+          this.hoveredJournalistNPC = item.role;
+          this.canvas.style.cursor = 'pointer';
+          return;
+        }
+      }
+    }
 
     // Check hover over crosswalk ground stripes (synced with crosswalk.png positions)
     for (const cwSlot of this.crosswalkSlots) {
@@ -726,9 +1189,12 @@ class StreetExplorationView {
           (targetSlot.building.isHomeResidence ||
             (targetSlot.building.category === 'zones' &&
               (targetSlot.building.zoneType === 'comm' || targetSlot.building.zoneType === 'ind')));
-        if (isBmTarget) {
+        const isJourScoopTarget =
+          this.world.playerRole === 'journalist' &&
+          (targetSlot.building.id === 'news_hq' || Boolean(this.world.evaluateTileScoop(targetSlot.tile)));
+        if (isBmTarget || isJourScoopTarget) {
           const centerX = targetSlot.facadeCenterX ?? targetSlot.worldX;
-          if (Math.abs(worldMouseX - centerX) < 110 && my > groundY - 360 && my < groundY + 10) {
+          if (Math.abs(worldMouseX - centerX) < 120 && my > groundY - 360 && my < groundY + 10) {
             this.hoveredDoorSlot = targetSlot;
             this.canvas.style.cursor = 'pointer';
             return;
@@ -763,6 +1229,39 @@ class StreetExplorationView {
       return;
     }
 
+    if (this.indoorLocation === 'police_hq') {
+      if (this.indoorMayorX <= 0.18) {
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        if (this.onOpenCityMap) this.onOpenCityMap();
+      } else if (this.indoorMayorX > 0.18 && this.indoorMayorX <= 0.33) {
+        this.openNewsFeedModal();
+      } else if (this.indoorMayorX > 0.33 && this.indoorMayorX <= 0.64) {
+        this.openPoliceHQCommandModal();
+      } else if (this.indoorMayorX > 0.87) {
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        if (this.onExitToStreet) this.onExitToStreet();
+      } else {
+        if (window.cyberAudio) window.cyberAudio.playClick();
+        if (this.onOpenPoliceCases) this.onOpenPoliceCases();
+      }
+      return;
+    }
+
+    if (this.indoorLocation === 'news_hq') {
+      if (this.indoorMayorX <= 0.18) {
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        if (this.onOpenCityMap) this.onOpenCityMap();
+      } else if (this.indoorMayorX > 0.18 && this.indoorMayorX <= 0.33) {
+        this.openNewsFeedModal();
+      } else if (this.indoorMayorX > 0.87) {
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        if (this.onExitToStreet) this.onExitToStreet();
+      } else {
+        this.openNewsroomCommandModal('main');
+      }
+      return;
+    }
+
     if (this.indoorLocation === 'business_home') {
       if (this.indoorMayorX <= 0.16) {
         if (window.cyberAudio) window.cyberAudio.playUpgrade();
@@ -778,6 +1277,26 @@ class StreetExplorationView {
       return;
     }
 
+    // Wild Card Journalist: Press [E] near any passing AI NPC -> 3-Round Interview Game (once per year each),
+    // or press [E] near any 📸 SCOOP! hotspot building -> capture scoop with visible Street Toast!
+    if (this.world.playerRole === 'journalist') {
+      const nearNpc = this.getNearestJournalistAINPC(140);
+      if (nearNpc) {
+        this.tryStartJournalistInterview(nearNpc.role);
+        return;
+      }
+      const nearHallOrHq = this.getNearestBuildingSlot(115);
+      if (nearHallOrHq && nearHallOrHq.building && nearHallOrHq.building.id === 'news_hq') {
+        this.enterBuildingAtSlot(nearHallOrHq);
+        return;
+      }
+      const nearScoop = this.getNearestJournalistScoopSlot(135);
+      if (nearScoop) {
+        this.tryCaptureJournalistHotspot(nearScoop.slot);
+        return;
+      }
+    }
+
     const nearCorner = this.getNearestCrossStreet(95);
     const nearBuilding = this.getNearestBuildingSlot(85);
 
@@ -786,6 +1305,266 @@ class StreetExplorationView {
     } else if (nearCorner) {
       this.trigger90DegreeRotation(nearCorner.slotIndex >= 0 ? 1 : -1, nearCorner);
     }
+  }
+
+  isAnyModalOpen() {
+    const modals = document.querySelectorAll('.modal-overlay');
+    for (const m of modals) {
+      if (!m.classList.contains('hidden')) return true;
+    }
+    return false;
+  }
+
+  showStreetToast(message, tone = 'info', durationMs = 4200) {
+    const el = document.getElementById('street-toast-banner');
+    if (!el) return;
+    el.textContent = message;
+    el.classList.remove('hidden', 'success', 'warn');
+    if (tone === 'success' || tone === 'warn') el.classList.add(tone);
+    if (this.streetToastTimer) clearTimeout(this.streetToastTimer);
+    this.streetToastTimer = setTimeout(() => {
+      el.classList.add('hidden');
+    }, durationMs);
+  }
+
+  getNearestJournalistAINPC(maxDist = 140) {
+    const candidates = [
+      { role: 'mayor', label: 'MAYOR', npc: this.aiMayorNPC },
+      { role: 'businessman', label: 'EXECUTIVE', npc: this.aiBusinessmanNPC },
+      { role: 'police', label: 'POLICE CHIEF', npc: this.aiPoliceNPC }
+    ];
+    let best = null;
+    let bestDist = maxDist;
+    for (const cand of candidates) {
+      if (!cand.npc || !cand.npc.onCurrentStreet) continue;
+      const d = Math.abs(cand.npc.x - this.mayorX);
+      if (d < bestDist) {
+        bestDist = d;
+        best = { ...cand, dist: d };
+      }
+    }
+    return best;
+  }
+
+  getNearestJournalistScoopSlot(maxDist = 135) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const slot of (this.slots || [])) {
+      if (!slot || slot.skipFacade || slot.isCrossStreet || !slot.building || !slot.tile) continue;
+      if (slot.building.id === 'news_hq') continue;
+      const scoop = this.world.evaluateTileScoop(slot.tile);
+      if (!scoop) continue;
+      const span = slot.spanSlots || 1;
+      const anchorX = slot.facadeCenterX ?? slot.worldX;
+      const reach = span > 1 ? Math.max(maxDist, 120 + span * 45) : maxDist;
+      const d = Math.abs(this.mayorX - anchorX);
+      if (d < reach && d < bestDist) {
+        bestDist = d;
+        best = { slot, scoop, anchorX, dist: d };
+      }
+    }
+    return best;
+  }
+
+  tryCaptureJournalistHotspot(slot) {
+    if (!slot || !slot.tile) return false;
+    const res = this.world.investigateJournalistHotspot(slot.tile);
+    if (res.ok) {
+      if (window.cyberAudio) window.cyberAudio.playUpgrade();
+      this.updateStreetHUD();
+      if (this.onPropertyUpdated) this.onPropertyUpdated(slot.tile);
+      this.showStreetToast(res.message, 'success', 5400);
+      return true;
+    }
+    if (window.cyberAudio) window.cyberAudio.playError();
+    this.showStreetToast(res.reason || 'No active story hotspot on this block right now.', 'warn');
+    return false;
+  }
+
+  tryStartJournalistInterview(roleKey) {
+    const check = this.world.canInterviewAINPC(roleKey);
+    if (!check.ok) {
+      if (window.cyberAudio) window.cyberAudio.playError();
+      this.showStreetToast(`🎙 ${check.reason}`, 'warn');
+      return;
+    }
+    this.openJournalistInterviewModal(roleKey);
+  }
+
+  openJournalistInterviewModal(roleKey) {
+    const modal = document.getElementById('journalist-interview-modal');
+    if (!modal) return;
+    if (window.cyberAudio) window.cyberAudio.playClick();
+
+    // Pause simulation speed during the interactive 3-round interview
+    if (this.interviewSavedSpeed === undefined || this.interviewSavedSpeed === null) {
+      this.interviewSavedSpeed = this.world.speed;
+      this.world.speed = 0;
+    }
+
+    const session = this.world.generateJournalistInterviewSession(roleKey);
+    this.activeJournalistInterview = session;
+    this.activeJournalistInterviewOutcome = null;
+    this.renderJournalistInterviewModal();
+    modal.classList.remove('hidden');
+  }
+
+  closeJournalistInterviewModal() {
+    const modal = document.getElementById('journalist-interview-modal');
+    // If closed early mid-interview before Round 3 finishes, still consume this year's interview attempt
+    if (this.activeJournalistInterview && !this.activeJournalistInterviewOutcome) {
+      this.world.resolveJournalistInterview(this.activeJournalistInterview.roleKey, false);
+      this.showStreetToast(`🎙 Walked away from ${this.activeJournalistInterview.targetTitle} — interview slot used for ${this.world.year}.`, 'warn');
+    }
+    this.activeJournalistInterview = null;
+    this.activeJournalistInterviewOutcome = null;
+    if (modal) modal.classList.add('hidden');
+    if (this.interviewSavedSpeed !== undefined && this.interviewSavedSpeed !== null) {
+      this.world.speed = this.interviewSavedSpeed;
+      this.interviewSavedSpeed = null;
+    }
+    this.updateStreetHUD();
+  }
+
+  renderJournalistInterviewModal() {
+    const badgeEl = document.getElementById('journalist-interview-badge');
+    const titleEl = document.getElementById('journalist-interview-title');
+    const subEl = document.getElementById('journalist-interview-subtitle');
+    const bodyEl = document.getElementById('journalist-interview-body');
+    const closeBtn = document.getElementById('btn-close-journalist-interview');
+    const session = this.activeJournalistInterview;
+    if (!bodyEl || !session) return;
+
+    if (badgeEl) badgeEl.textContent = session.roleBadge;
+    if (titleEl) titleEl.textContent = `INTERVIEWING ${session.targetTitle.toUpperCase()}`;
+    if (subEl) subEl.textContent = session.subtitle;
+
+    // Bind close button cleanly (replace node listeners via onclick)
+    if (closeBtn) {
+      closeBtn.onclick = () => {
+        if (window.cyberAudio) window.cyberAudio.playClick();
+        this.closeJournalistInterviewModal();
+      };
+    }
+
+    // Final Outcome Screen (only shown AFTER Round 3 — never tells the player if they failed earlier!)
+    if (this.activeJournalistInterviewOutcome) {
+      const out = this.activeJournalistInterviewOutcome;
+      if (closeBtn) closeBtn.textContent = '✓ BACK TO STREET';
+
+      const stepPills = `
+        <div class="interview-progress-strip">
+          <div class="interview-round-pill done">ROUND 1 • COMPLETE</div>
+          <div class="interview-round-pill done">ROUND 2 • COMPLETE</div>
+          <div class="interview-round-pill done">ROUND 3 • COMPLETE</div>
+        </div>
+      `;
+
+      if (out.succeeded && (out.story || out.lead)) {
+        const storyObj = out.story || {};
+        const maxReady = CONFIG.JOURNALIST?.maxReadyStories ?? 10;
+        const count = (this.world.journalistReadyStories || []).length;
+        const net = this.world.getJournalistNetworkDef();
+        const estTrust = Math.round((storyObj.baseTrust || 420) * net.trustMult);
+        const estCash = Math.round((storyObj.baseCash || 25000) * net.cashMult);
+        bodyEl.innerHTML = `
+          ${stepPills}
+          <div class="journalist-quote-box" style="border-left-color:#4ade80;">
+            <div style="font-size:10.5px;font-weight:800;color:#86efac;margin-bottom:4px;">${session.targetTitle.toUpperCase()} — FINAL REMARK:</div>
+            ${session.lastReply}
+          </div>
+          <div style="background:rgba(6,36,28,0.92);border:1.5px solid #4ade80;border-radius:8px;padding:12px 14px;">
+            <div style="font-size:13px;font-weight:800;color:#4ade80;margin-bottom:5px;">🎙 EXCLUSIVE INTERVIEW STORY READY!</div>
+            <div style="font-size:13px;font-weight:800;color:#fde047;margin-bottom:4px;">${storyObj.title || out.lead.title}</div>
+            <div style="font-size:11.5px;color:#e2e8f0;line-height:1.5;margin-bottom:8px;">${storyObj.findingSummary || out.lead.detail}</div>
+            <div style="font-size:11px;color:#7dd3fc;border-top:1px solid rgba(74,222,128,0.25);padding-top:7px;">
+              • Queued at <strong>${(this.world.cityName || 'METROVALE').toUpperCase()} News HQ</strong> (<strong>${count}/${maxReady}</strong> Ready Stories).<br/>
+              • Rewards &amp; city impact unlock when you publish this story: <strong style="color:#38bdf8;">+${estTrust.toLocaleString()} ★</strong> (Moral Reporting) or <strong style="color:#c084fc;">+$${estCash.toLocaleString()}</strong> (Corrupt Spin)!<br/>
+              • Next interview with ${out.targetName} available in <strong>${out.nextYear}</strong>.
+            </div>
+          </div>
+        `;
+      } else {
+        bodyEl.innerHTML = `
+          ${stepPills}
+          <div class="journalist-quote-box">
+            <div style="font-size:10.5px;font-weight:800;color:#94a3b8;margin-bottom:4px;">${session.targetTitle.toUpperCase()} — FINAL REMARK:</div>
+            ${session.lastReply}
+          </div>
+          <div style="background:rgba(24,28,46,0.94);border:1.5px solid rgba(148,163,184,0.55);border-radius:8px;padding:13px 15px;">
+            <div style="font-size:13px;font-weight:800;color:#e2e8f0;margin-bottom:5px;">📝 INTERVIEW CONCLUDED — UNABLE TO LEARN ANYTHING USEFUL</div>
+            <div style="font-size:12px;color:#cbd5e1;line-height:1.5;margin-bottom:8px;">${out.summary}</div>
+            <div style="font-size:11px;color:#94a3b8;">
+              You can interview ${out.targetName} once per year. Try again in <strong>${out.nextYear}</strong>.
+            </div>
+          </div>
+        `;
+      }
+      return;
+    }
+
+    // Active Round (Round 1 -> Round 2 -> Round 3 sequentially, NO tabs!)
+    const rIdx = session.currentRound;
+    const round = session.rounds[rIdx];
+    if (closeBtn) closeBtn.textContent = `✕ WALK AWAY (USES ${this.world.year} INTERVIEW)`;
+
+    const pillsHtml = [0, 1, 2].map(i => {
+      const cls = i === rIdx ? 'active' : (i < rIdx ? 'done' : '');
+      const lbl = i < rIdx ? `ROUND ${i + 1} • ASKED` : (i === rIdx ? `ROUND ${i + 1} OF 3` : `ROUND ${i + 1}`);
+      return `<div class="interview-round-pill ${cls}">${lbl}</div>`;
+    }).join('');
+
+    const optionsHtml = round.options.map((opt, idx) => `
+      <button type="button" class="journalist-q-card" data-q-idx="${idx}">
+        <div class="journalist-q-title">
+          <span>"${opt.label}"</span>
+          <span style="color:#38bdf8;font-size:10.5px;white-space:nowrap;">ASK →</span>
+        </div>
+        <div class="journalist-q-detail">${opt.detail}</div>
+      </button>
+    `).join('');
+
+    bodyEl.innerHTML = `
+      <div class="interview-progress-strip">${pillsHtml}</div>
+      <div class="journalist-quote-box">
+        <div style="font-size:10.5px;font-weight:800;color:#7dd3fc;margin-bottom:4px;">${session.targetTitle.toUpperCase()} SAYS:</div>
+        ${session.lastReply}
+      </div>
+      <div class="journalist-cue-box">
+        👁 <strong>Reporter's Note:</strong> ${round.cue}
+      </div>
+      <div style="font-size:11px;font-weight:800;color:#fde047;margin-bottom:6px;letter-spacing:0.4px;">
+        🎙 ${round.prompt}
+      </div>
+      <div class="journalist-q-list">${optionsHtml}</div>
+    `;
+
+    bodyEl.querySelectorAll('button.journalist-q-card').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-q-idx'));
+        const picked = round.options[idx];
+        if (!picked) return;
+        if (window.cyberAudio) window.cyberAudio.playClick();
+
+        // Quietly record whether this round passed (NEVER reveal mid-interview!)
+        if (!picked.isCorrect) {
+          session.allSucceeded = false;
+        }
+        session.lastReply = picked.reply;
+        session.currentRound += 1;
+
+        if (session.currentRound >= 3) {
+          const outcome = this.world.resolveJournalistInterview(session.roleKey, session.allSucceeded);
+          this.activeJournalistInterviewOutcome = outcome;
+          if (window.cyberAudio) {
+            if (outcome.succeeded) window.cyberAudio.playUpgrade();
+            else window.cyberAudio.playClick();
+          }
+          this.updateStreetHUD();
+        }
+        this.renderJournalistInterviewModal();
+      });
+    });
   }
 
   openWallMapOptionModal() {
@@ -1033,6 +1812,7 @@ class StreetExplorationView {
     modal.classList.remove('hidden');
   }
 
+
   enterBuildingAtSlot(slot) {
     if (!slot || !slot.building) return;
     if (window.cyberAudio) window.cyberAudio.playClick();
@@ -1059,8 +1839,23 @@ class StreetExplorationView {
 
     if (b.id === 'police' && this.world.playerRole === 'police') {
       if (window.cyberAudio) window.cyberAudio.playUpgrade();
-      if (this.onOpenCityMap) this.onOpenCityMap();
+      if (this.onEnterPoliceHQ) this.onEnterPoliceHQ();
+      else if (this.onOpenCityMap) this.onOpenCityMap();
       return;
+    }
+
+    if (this.world.playerRole === 'journalist') {
+      if (b.id === 'news_hq') {
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        if (this.onEnterNewsHQ) this.onEnterNewsHQ();
+        else if (this.onOpenCityMap) this.onOpenCityMap();
+        return;
+      }
+      // Capture a live Street Scoop from this building if one is active (shows Street Toast!)
+      if (this.world.evaluateTileScoop(slot.tile)) {
+        this.tryCaptureJournalistHotspot(slot);
+        return;
+      }
     }
 
     const def = CONFIG.TOOLS[b.id];
@@ -1111,18 +1906,18 @@ class StreetExplorationView {
         hoverBox.classList.remove('corrupt-theme');
         if (isComm) {
           hoverBox.innerHTML = `
-            <div style="font-weight:800;color:#4ade80;margin-bottom:4px;">🟢 GOOD COMMERCIAL CHOICE</div>
+            <div style="font-weight:800;color:#4ade80;margin-bottom:4px;">🟢 MORAL COMMERCIAL CHOICE</div>
             <div>• <strong>Monthly Income:</strong> +$${info.goodIncome.toLocaleString()} / mo</div>
             <div>• <strong>Staff & Morale:</strong> Pays staff well (+14 City Morale)</div>
-            <div>• <strong>Mayor Reaction:</strong> Good Mayor raises Commercial Subsidies; Corrupt Mayor lowers them.</div>
+            <div>• <strong>Mayor Reaction:</strong> Moral Mayor raises Commercial Subsidies; Corrupt Mayor lowers them.</div>
           `;
         } else {
           hoverBox.innerHTML = `
-            <div style="font-weight:800;color:#4ade80;margin-bottom:4px;">🟢 GOOD INDUSTRIAL CHOICE</div>
+            <div style="font-weight:800;color:#4ade80;margin-bottom:4px;">🟢 MORAL INDUSTRIAL CHOICE</div>
             <div>• <strong>Monthly Income:</strong> +$${info.goodIncome.toLocaleString()} / mo</div>
             <div>• <strong>Pollution:</strong> Clean filters (only <strong>80%</strong> of normal pollution)</div>
             <div>• <strong>Worker Morale:</strong> Improves City Morale (+12)</div>
-            <div>• <strong>Mayor Reaction:</strong> Good Mayor raises Industrial Subsidies; Corrupt Mayor lowers them.</div>
+            <div>• <strong>Mayor Reaction:</strong> Moral Mayor raises Industrial Subsidies; Corrupt Mayor lowers them.</div>
           `;
         }
       } else {
@@ -1132,7 +1927,7 @@ class StreetExplorationView {
             <div style="font-weight:800;color:#c084fc;margin-bottom:4px;">🟣 CORRUPT COMMERCIAL CHOICE</div>
             <div>• <strong>Monthly Income:</strong> <span style="color:#fde047;">2x Money!</span> (+$${info.corruptIncome.toLocaleString()} / mo)</div>
             <div>• <strong>Work Conditions:</strong> Poor conditions harm Worker & City Morale (-14)</div>
-            <div>• <strong>Mayor Reaction:</strong> Corrupt Mayor raises Subsidies; Good Mayor cuts them.</div>
+            <div>• <strong>Mayor Reaction:</strong> Corrupt Mayor raises Subsidies; Moral Mayor cuts them.</div>
           `;
         } else {
           hoverBox.innerHTML = `
@@ -1140,7 +1935,7 @@ class StreetExplorationView {
             <div>• <strong>Monthly Income:</strong> <span style="color:#fde047;">2x Money!</span> (+$${info.corruptIncome.toLocaleString()} / mo)</div>
             <div>• <strong>Pollution:</strong> Rises to <strong>120%</strong> of current pollution</div>
             <div>• <strong>Worker Morale:</strong> Harms Worker & City Morale (-18)</div>
-            <div>• <strong>Mayor Reaction:</strong> Corrupt Mayor raises Subsidies; Good Mayor cuts them.</div>
+            <div>• <strong>Mayor Reaction:</strong> Corrupt Mayor raises Subsidies; Moral Mayor cuts them.</div>
           `;
         }
       }
@@ -1176,7 +1971,7 @@ class StreetExplorationView {
             <strong style="color:#f87171;">-$${info.estMonthlyLoanPayment.toLocaleString()} / mo</strong>
           </div>
           <div class="bm-metric-line">
-            <span>Good Gross / Net Cash Flow:</span>
+            <span>Moral Gross / Net Cash Flow:</span>
             <strong style="color:#4ade80;">+$${info.goodIncome.toLocaleString()} (${netGoodLoan >= 0 ? '+' : ''}$${netGoodLoan.toLocaleString()}/mo)</strong>
           </div>
           <div class="bm-metric-line">
@@ -1189,7 +1984,7 @@ class StreetExplorationView {
         </div>
         <div class="bm-choice-row">
           <button id="btn-popup-buy-good" class="bm-choice-btn good ${!canAffordLoan ? 'unaffordable' : ''}" ${!canAffordLoan ? 'aria-disabled="true"' : ''}>
-            <span class="bm-btn-title">🟢 BUY GOOD (20% DOWN)</span>
+            <span class="bm-btn-title">🟢 BUY MORAL (20% DOWN)</span>
             <span class="bm-btn-sub">$${info.downPayment.toLocaleString()}</span>
           </button>
           <button id="btn-popup-buy-corrupt" class="bm-choice-btn corrupt ${!canAffordLoan ? 'unaffordable' : ''}" ${!canAffordLoan ? 'aria-disabled="true"' : ''}>
@@ -1199,7 +1994,7 @@ class StreetExplorationView {
         </div>
         <div class="bm-choice-row" style="margin-top:6px;">
           <button id="btn-popup-cash-good" class="bm-choice-btn good ${!canAffordCash ? 'unaffordable' : ''}" ${!canAffordCash ? 'aria-disabled="true"' : ''}>
-            <span class="bm-btn-title">🟢 BUY CASH (GOOD)</span>
+            <span class="bm-btn-title">🟢 BUY CASH (MORAL)</span>
             <span class="bm-btn-sub">$${info.buyCost.toLocaleString()}</span>
           </button>
           <button id="btn-popup-cash-corrupt" class="bm-choice-btn corrupt ${!canAffordCash ? 'unaffordable' : ''}" ${!canAffordCash ? 'aria-disabled="true"' : ''}>
@@ -1285,7 +2080,7 @@ class StreetExplorationView {
         </div>
         <div class="bm-choice-row">
           <button id="btn-popup-set-good" class="bm-choice-btn good ${info.ethics === 'good' ? 'selected' : ''}">
-            <span class="bm-btn-title">🟢 GOOD ${info.ethics === 'good' ? '[ON]' : ''}</span>
+            <span class="bm-btn-title">🟢 MORAL ${info.ethics === 'good' ? '[ON]' : ''}</span>
             <span class="bm-btn-sub">+$${info.goodIncome.toLocaleString()}/mo</span>
           </button>
           <button id="btn-popup-set-corrupt" class="bm-choice-btn corrupt ${info.ethics === 'corrupt' ? 'selected' : ''}">
@@ -1382,7 +2177,7 @@ class StreetExplorationView {
             ? `<span style="color:#c084fc">⚠ OWNED BY ${(this.world.businessmanName || 'VANCE').toUpperCase()} (EXPOSED CORRUPT)</span>`
             : `<span style="color:#93c5fd">★ OWNED BY ${(this.world.businessmanName || 'VANCE').toUpperCase()} (UNINVESTIGATED)</span>`;
         } else {
-          ownerText = `<span style="color:#4ade80">★ OWNED BY ${(this.world.businessmanName || 'VANCE').toUpperCase()} (${building.businessEthics === 'corrupt' ? 'CORRUPT 2X' : 'GOOD / HONEST'})</span>`;
+          ownerText = `<span style="color:#4ade80">★ OWNED BY ${(this.world.businessmanName || 'VANCE').toUpperCase()} (${building.businessEthics === 'corrupt' ? 'CORRUPT 2X' : 'MORAL'})</span>`;
         }
       } else {
         ownerText = `<span style="color:#fbbf24">AVAILABLE FOR ACQUISITION</span>`;
@@ -1436,7 +2231,7 @@ class StreetExplorationView {
             <div class="bm-scale-strip">${allScalesHtml}</div>
             <div class="bm-sub-note">
               Active ${isComm ? 'Commercial' : 'Industrial'} City Subsidy: <strong>+${info.subsidyPct}%</strong>
-              (AI Mayor ${this.world.mayorName}: <strong>${this.world.aiMayorAlignment.toUpperCase()}</strong>)
+              (AI Mayor ${this.world.mayorName}: <strong>${(this.world.aiMayorAlignment === 'corrupt' ? 'CORRUPT' : 'MORAL')}</strong>)
             </div>
             <div class="bm-action-grid">
               <button id="btn-bm-buy-good" class="cyber-btn bm-choice-btn good ${!canAffordBuy ? 'unaffordable' : ''}">
@@ -1550,6 +2345,7 @@ class StreetExplorationView {
     modal.classList.remove('hidden');
   }
 
+
   openPortfolioModal() {
     const modal = document.getElementById('business-portfolio-modal');
     const body = document.getElementById('portfolio-modal-body');
@@ -1558,10 +2354,10 @@ class StreetExplorationView {
     this.world.recalculateTotals();
     const bs = this.world.businessStats;
     const netFlow = bs.netMonthlyCashFlow ?? ((bs.monthlyIncome || 0) - (bs.monthlyLoanPayments || 0));
-    const mayorAlign = this.world.aiMayorAlignment === 'corrupt' ? 'CORRUPT MAYOR' : 'GOOD / HONEST MAYOR';
+    const mayorAlign = this.world.aiMayorAlignment === 'corrupt' ? 'CORRUPT MAYOR' : 'MORAL MAYOR';
     const alignColor = this.world.aiMayorAlignment === 'corrupt' ? '#c084fc' : '#4ade80';
     const alignHint = this.world.aiMayorAlignment === 'good'
-      ? 'Rewards GOOD businesses with higher subsidies; cuts subsidies if you run CORRUPT operations.'
+      ? 'Rewards MORAL businesses with higher subsidies; cuts subsidies if you run CORRUPT operations.'
       : 'Rewards CORRUPT businesses with higher subsidies; cuts subsidies if you run GOOD operations.';
 
     const ownedRows = bs.ownedList.length === 0
@@ -1584,7 +2380,7 @@ class StreetExplorationView {
             </div>
             <div class="bm-port-actions">
               <button class="cyber-btn small" data-port-act="toggle" data-x="${item.x}" data-y="${item.y}" data-next="${item.ethics === 'good' ? 'corrupt' : 'good'}">
-                Switch to ${item.ethics === 'good' ? 'Corrupt' : 'Good'}
+                Switch to ${item.ethics === 'good' ? 'Corrupt' : 'Moral'}
               </button>
               ${item.level < 4
                 ? `<button class="cyber-btn small primary" data-port-act="upgrade" data-x="${item.x}" data-y="${item.y}">
@@ -1688,6 +2484,7 @@ class StreetExplorationView {
     modal.classList.remove('hidden');
   }
 
+
   // Returns the Business Home background PNG key based on the Business Man's cash:
   // - <= $500,000: Business home Poor.png ('indoor_bm_home_poor')
   // - $500,000.01 to $5,000,000: Business Home Mid.png ('indoor_bm_home_mid')
@@ -1715,7 +2512,7 @@ class StreetExplorationView {
     if (!modal || !bodyEl) return;
     if (window.cyberAudio) window.cyberAudio.playClick();
 
-    if (forceTab === 'main' || forceTab === 'politics') {
+    if (forceTab === 'main' || forceTab === 'politics' || forceTab === 'police' || forceTab === 'media') {
       this.bmTabletTab = forceTab;
     } else if (isOddYearPrompt) {
       this.bmTabletTab = 'main';
@@ -1732,7 +2529,7 @@ class StreetExplorationView {
     const bmName = this.world.businessmanName || 'Vance';
     const isElectionYear = (this.world.year % 2 === 1);
     const nextElectionYear = isElectionYear ? this.world.year + 1 : this.world.year + 2;
-    const mayorAlign = this.world.aiMayorAlignment === 'corrupt' ? 'CORRUPT MAYOR' : 'GOOD / HONEST MAYOR';
+    const mayorAlign = this.world.aiMayorAlignment === 'corrupt' ? 'CORRUPT MAYOR' : 'MORAL MAYOR';
     const alignColor = this.world.aiMayorAlignment === 'corrupt' ? '#c084fc' : '#4ade80';
     const publicApproval = this.world.stats.avgMorale ?? this.world.stats.morale ?? 85;
     const isRunning = Boolean(this.world.playerRunningForMayor);
@@ -2067,23 +2864,100 @@ class StreetExplorationView {
         </div>
       </div>
 
-      ${activeTab === 'politics' ? politicsPanelHtml : mainPanelHtml}
+      ${(() => {
+        if (activeTab === 'politics') return politicsPanelHtml;
+        if (activeTab === 'police') {
+          const chiefName = this.world.policeChiefName || 'Mercer';
+          const chiefCorrupt = this.world.aiPoliceAlignment === 'corrupt';
+          const chiefCol = chiefCorrupt ? '#c084fc' : '#4ade80';
+          const stance = (this.world.aiPoliceStance || 'watchdog').toUpperCase();
+          const bs = this.world.businessStats || {};
+          const pCfg = CONFIG.POLICE_INFLUENCE?.protectionPact || { baseMonthlyIncome: 2000, perCorruptBizIncome: 400 };
+          const pactCost = pCfg.baseMonthlyIncome + (bs.corruptCount || 0) * pCfg.perCorruptBizIncome;
+          const pactOn = Boolean(inf.policeProtectionPact);
+          const canDonateEq = (this.world.businessMoney || 0) >= 15000;
+          const failureLossMo = inf.corruptFailureLossMonths || 0;
+          return `
+            <div id="tablet-panel-police">
+              <div style="background:rgba(15,28,54,0.92);border:1px solid rgba(56,189,248,0.4);border-radius:8px;padding:10px 12px;margin-bottom:10px;">
+                <div class="insp-row">
+                  <span>Active Police Chief:</span>
+                  <strong style="color:${chiefCol};">Chief ${chiefName} (${chiefCorrupt ? '🟣 CORRUPT' : '🟢 MORAL'})</strong>
+                </div>
+                <div class="insp-row">
+                  <span>Precinct Stance / Goodwill:</span>
+                  <span><strong>${stance}</strong> • Goodwill <strong style="color:#38bdf8;">${inf.policeGoodwill || 0}/100</strong> • Activity: <span style="color:#cbd5e1;">${this.world.aiPoliceActivity || 'Dispatching Patrols'}</span></span>
+                </div>
+                ${failureLossMo > 0 ? `<div class="insp-row"><span style="color:#f87171;">Public Backlash Active:</span><strong style="color:#f87171;">Reduced Business Income (${failureLossMo} mo left)</strong></div>` : ''}
+              </div>
 
-      <!-- RESERVED COMING-SOON PANELS (UNSELECTABLE UNTIL POLICE CHIEF & JOURNALIST ROLES LAUNCH) -->
-      <div id="tablet-panel-police" class="hidden" aria-hidden="true">
-        <div class="bm-inf-card">
-          <strong>Self-Interest: Look the Other Way [COMING SOON]</strong>
-          <div>Pay protection money to the Police Chief so Corrupt businesses avoid inspections and investigations.</div>
-        </div>
-      </div>
-      <div id="tablet-panel-media" class="hidden" aria-hidden="true">
-        <div class="bm-inf-card">
-          <strong>Self-Interest: Greenwash / PR Spin [COMING SOON]</strong>
-          <div>Pay journalists to bury pollution & worker complaints from Corrupt factories, halving their morale penalty.</div>
-        </div>
-      </div>
+              <div class="election-happiness-cols" style="margin-bottom:4px;">
+                <div class="election-col-box happy">
+                  <div class="election-col-header" style="color:#4ade80;"><span>🟢 MORAL PRECINCT SUPPORT</span><span>MORAL</span></div>
+                  <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;">
+                    <div>
+                      <div style="font-size:12px;font-weight:700;color:#fff;">🛡 Donate Precinct Equipment</div>
+                      <div style="font-size:10px;color:#94a3b8;">Builds precinct goodwill and encourages a Moral Chief to deploy Commercial Security Escorts for Moral businesses.</div>
+                    </div>
+                    <button type="button" id="btn-bm-donate-police-eq" class="cyber-btn small primary ${!canDonateEq ? 'unaffordable' : ''}" style="white-space:nowrap;">$15,000</button>
+                  </div>
+                </div>
 
-      <!-- BOTTOM 4-MENU DOCK (MAIN + 3 INFLUENCE TABS ABOVE "PUT DOWN TABLET") -->
+                <div class="election-col-box corrupt">
+                  <div class="election-col-header" style="color:#c084fc;"><span>🟣 LOOK THE OTHER WAY</span><span>CORRUPT</span></div>
+                  <label class="campaign-option-card" style="cursor:pointer;margin-bottom:0;border-color:${pactOn ? '#a855f7' : 'rgba(168,85,247,0.45)'};">
+                    <div style="display:flex;align-items:center;gap:8px;flex:1;">
+                      <input type="checkbox" id="chk-bm-police-protection" ${pactOn ? 'checked' : ''} style="width:16px;height:16px;accent-color:#a855f7;cursor:pointer;" />
+                      <div>
+                        <div style="font-size:12px;font-weight:700;color:#fff;">🟣 Protection Pact (Shield Corrupt Shops)</div>
+                        <div style="font-size:10px;color:#94a3b8;">Pays a Corrupt Chief to ignore your shops and stop precinct shakedowns. Risky if offered to a Moral Chief.</div>
+                      </div>
+                    </div>
+                    <div style="font-size:11px;font-weight:800;color:#c084fc;white-space:nowrap;">$${pactCost.toLocaleString()}/mo</div>
+                  </label>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+        if (activeTab === 'media') {
+          const jName = this.world.journalistName || 'Sloane';
+          const jCorrupt = this.world.aiJournalistAlignment === 'corrupt';
+          const ji = this.world.journalistInfluence || {};
+          const gwOn = Boolean(ji.bizGreenwashPact);
+          const canSponsor = (this.world.businessMoney || 0) >= 12000;
+          return `
+            <div id="tablet-panel-media">
+              <div style="background:rgba(15,28,54,0.92);border:1px solid rgba(56,189,248,0.4);border-radius:8px;padding:10px 12px;margin-bottom:10px;">
+                <div class="insp-row"><span>Active Newsroom Editor:</span><strong style="color:${jCorrupt ? '#c084fc' : '#22d3ee'};">Reporter ${jName} (${jCorrupt ? '🟣 CORRUPT' : '🟢 MORAL'})</strong></div>
+                <div class="insp-row"><span>Newsroom Status:</span><strong style="color:#cbd5e1;">${this.world.aiJournalistActivity || 'Hunting Street Scoops'}${gwOn ? ' • 🟣 GREENWASH ACTIVE' : ''}</strong></div>
+              </div>
+              <div class="election-happiness-cols" style="margin-bottom:4px;">
+                <div class="election-col-box happy">
+                  <div class="election-col-header" style="color:#4ade80;"><span>🟢 POSITIVE PRESS</span><span>MORAL</span></div>
+                  <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;">
+                    <div><div style="font-size:12px;font-weight:700;color:#fff;">📰 Sponsor Community Feature</div><div style="font-size:10px;color:#94a3b8;">Generates positive press coverage that drives customer foot traffic and lifts business profits.</div></div>
+                    <button type="button" id="btn-bm-media-sponsor" class="cyber-btn small primary ${!canSponsor ? 'unaffordable' : ''}" style="white-space:nowrap;">$12,000</button>
+                  </div>
+                </div>
+                <div class="election-col-box corrupt">
+                  <div class="election-col-header" style="color:#c084fc;"><span>🟣 GREENWASH / PR SPIN</span><span>CORRUPT</span></div>
+                  <label class="campaign-option-card" style="cursor:pointer;margin-bottom:0;border-color:${gwOn ? '#a855f7' : 'rgba(168,85,247,0.45)'};">
+                    <div style="display:flex;align-items:center;gap:8px;flex:1;">
+                      <input type="checkbox" id="chk-bm-media-greenwash" ${gwOn ? 'checked' : ''} style="width:16px;height:16px;accent-color:#a855f7;" />
+                      <div><div style="font-size:12px;font-weight:700;color:#fff;">🟣 Greenwash / PR Spin</div><div style="font-size:10px;color:#94a3b8;">Buries pollution backlash from Corrupt factories and boosts sales. Risky if offered to a Moral Editor.</div></div>
+                    </div>
+                    <div style="font-size:11px;font-weight:800;color:#c084fc;white-space:nowrap;">$3,500/mo</div>
+                  </label>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+        return mainPanelHtml;
+      })()}
+
+      <!-- BOTTOM 4-MENU DOCK (MAIN + POLITICS + POLICE + MEDIA) -->
       <div class="tablet-influence-dock">
         <div class="tablet-influence-tabs" style="justify-content:space-between;width:100%;">
           <button type="button" class="cat-btn ${activeTab === 'main' ? 'active' : ''}" data-tablet-tab="main" style="--cat-color:#fde047;flex:1;justify-content:center;">
@@ -2094,25 +2968,63 @@ class StreetExplorationView {
             <span class="cat-icon">🏛</span>
             <span class="cat-label">POLITICS</span>
           </button>
-          <button type="button" class="cat-btn tablet-tab-coming-soon" disabled style="flex:1;justify-content:center;" title="Coming Soon: Self-Interest — Look the Other Way (Police Chief Update)">
+          <button type="button" class="cat-btn ${activeTab === 'police' ? 'active' : ''}" data-tablet-tab="police" style="--cat-color:#a855f7;flex:1;justify-content:center;">
             <span class="cat-icon">🚓</span>
-            <span class="cat-label">POLICE (SOON)</span>
+            <span class="cat-label">POLICE</span>
           </button>
-          <button type="button" class="cat-btn tablet-tab-coming-soon" disabled style="flex:1;justify-content:center;" title="Coming Soon: Self-Interest — Greenwash / PR Spin (Journalist Update)">
+          <button type="button" class="cat-btn ${activeTab === 'media' ? 'active' : ''}" data-tablet-tab="media" style="--cat-color:#22d3ee;flex:1;justify-content:center;">
             <span class="cat-icon">📰</span>
-            <span class="cat-label">MEDIA (SOON)</span>
+            <span class="cat-label">MEDIA</span>
           </button>
         </div>
       </div>
     `;
 
-    // Wire up Bottom Tab Switching (MAIN <-> POLITICS)
+    // Wire up Bottom Tab Switching (MAIN <-> POLITICS <-> POLICE <-> MEDIA)
     bodyEl.querySelectorAll('button[data-tablet-tab]').forEach(tabBtn => {
       tabBtn.addEventListener('click', () => {
         const nextTab = tabBtn.getAttribute('data-tablet-tab');
         if (nextTab === this.bmTabletTab) return;
         this.openBusinessTabletModal(false, nextTab);
       });
+    });
+
+    // Wire up MEDIA Tab actions
+    document.getElementById('btn-bm-media-sponsor')?.addEventListener('click', () => {
+      const res = this.world.bmMediaAction('sponsor_feature');
+      if (res.ok) { if (window.cyberAudio) window.cyberAudio.playUpgrade(); this.updateStreetHUD(); this.openBusinessTabletModal(false, 'media'); }
+      else { if (window.cyberAudio) window.cyberAudio.playError(); alert(res.reason); }
+    });
+    document.getElementById('chk-bm-media-greenwash')?.addEventListener('change', (e) => {
+      const res = this.world.bmMediaAction('greenwash_toggle');
+      if (res.ok) { if (window.cyberAudio) window.cyberAudio.playClick(); this.updateStreetHUD(); this.openBusinessTabletModal(false, 'media'); }
+      else { e.target.checked = false; if (window.cyberAudio) window.cyberAudio.playError(); alert(res.reason); this.openBusinessTabletModal(false, 'media'); }
+    });
+
+    // Wire up POLICE Tab actions (Donate Equipment & Protection Pact)
+    document.getElementById('btn-bm-donate-police-eq')?.addEventListener('click', () => {
+      const res = this.world.donateToPoliceEquipmentByBM();
+      if (res.ok) {
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        this.updateStreetHUD();
+        this.openBusinessTabletModal(false, 'police');
+      } else {
+        if (window.cyberAudio) window.cyberAudio.playError();
+        alert(res.reason);
+      }
+    });
+    document.getElementById('chk-bm-police-protection')?.addEventListener('change', (e) => {
+      const res = this.world.setBusinessPoliceProtectionPact(Boolean(e.target.checked));
+      if (res.ok) {
+        if (window.cyberAudio) window.cyberAudio.playClick();
+        this.updateStreetHUD();
+        this.openBusinessTabletModal(false, 'police');
+      } else {
+        e.target.checked = false;
+        if (window.cyberAudio) window.cyberAudio.playError();
+        alert(res.reason);
+        this.openBusinessTabletModal(false, 'police');
+      }
     });
 
     // Wire up Donate Funds to City buttons
@@ -2263,6 +3175,7 @@ class StreetExplorationView {
     modal.classList.remove('hidden');
   }
 
+
   // Opens the Mayor's Desk Community & Commerce Terminal (4-tab bottom dock mirroring the Business Man's Executive Tablet)
   openMayorCommunityModal(forceTab = null) {
     const modal = document.getElementById('mayor-community-modal');
@@ -2272,7 +3185,7 @@ class StreetExplorationView {
     if (!modal || !bodyEl) return;
     if (window.cyberAudio) window.cyberAudio.playClick();
 
-    if (forceTab === 'main' || forceTab === 'commerce') {
+    if (forceTab === 'main' || forceTab === 'commerce' || forceTab === 'police' || forceTab === 'pr') {
       this.mayorCommunityTab = forceTab;
     } else if (!this.mayorCommunityTab) {
       this.mayorCommunityTab = 'main';
@@ -2288,7 +3201,7 @@ class StreetExplorationView {
     const bmName = this.world.businessmanName || 'Vance';
     const isElectionYear = (this.world.year % 2 === 1);
     const nextElectionYear = isElectionYear ? this.world.year + 1 : this.world.year + 2;
-    const bmAlign = this.world.aiBusinessmanAlignment === 'corrupt' ? 'CORRUPT' : 'GOOD / ETHICAL';
+    const bmAlign = this.world.aiBusinessmanAlignment === 'corrupt' ? 'CORRUPT' : 'MORAL';
     const bmAlignCol = this.world.aiBusinessmanAlignment === 'corrupt' ? '#c084fc' : '#4ade80';
     const bs = this.world.businessStats || {};
     const publicOpinion = this.world.stats.avgMorale ?? this.world.stats.morale ?? 85;
@@ -2329,13 +3242,13 @@ class StreetExplorationView {
                 <input type="radio" name="mayor-retire-role" value="businessman" ${retireRole === 'businessman' ? 'checked' : ''} ${!isResigning ? 'disabled' : ''} style="accent-color:#fde047;" />
                 <span style="font-size:11.5px;font-weight:700;color:#fff;">💼 Business Man</span>
               </label>
-              <label style="display:flex;align-items:center;gap:6px;padding:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(100,116,139,0.35);border-radius:6px;opacity:0.5;cursor:not-allowed;">
-                <input type="radio" name="mayor-retire-role" value="police" disabled />
-                <span style="font-size:11px;font-weight:700;color:#94a3b8;">🚓 Police Chief (Soon)</span>
+              <label style="display:flex;align-items:center;gap:6px;padding:8px;background:rgba(15,28,54,0.9);border:1.5px solid ${retireRole === 'police' ? '#38bdf8' : 'rgba(56,189,248,0.3)'};border-radius:6px;cursor:${isResigning ? 'pointer' : 'not-allowed'};">
+                <input type="radio" name="mayor-retire-role" value="police" ${retireRole === 'police' ? 'checked' : ''} ${!isResigning ? 'disabled' : ''} style="accent-color:#38bdf8;" />
+                <span style="font-size:11.5px;font-weight:700;color:#fff;">🚓 Police Chief</span>
               </label>
-              <label style="display:flex;align-items:center;gap:6px;padding:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(100,116,139,0.35);border-radius:6px;opacity:0.5;cursor:not-allowed;">
-                <input type="radio" name="mayor-retire-role" value="journalist" disabled />
-                <span style="font-size:11px;font-weight:700;color:#94a3b8;">📰 Journalist (Soon)</span>
+              <label style="display:flex;align-items:center;gap:6px;padding:8px;background:rgba(15,28,54,0.9);border:1.5px solid ${retireRole === 'journalist' ? '#22d3ee' : 'rgba(56,189,248,0.3)'};border-radius:6px;cursor:${isResigning ? 'pointer' : 'not-allowed'};">
+                <input type="radio" name="mayor-retire-role" value="journalist" ${retireRole === 'journalist' ? 'checked' : ''} ${!isResigning ? 'disabled' : ''} style="accent-color:#22d3ee;" />
+                <span style="font-size:11.5px;font-weight:700;color:#fff;">📰 Journalist</span>
               </label>
             </div>
           </div>
@@ -2475,9 +3388,102 @@ class StreetExplorationView {
         </div>
       </div>
 
-      ${activeTab === 'commerce' ? commerceTabHtml : mainTabHtml}
+      ${(() => {
+        if (activeTab === 'commerce') return commerceTabHtml;
+        if (activeTab === 'police') {
+          const pi = this.world.policeInfluence || {};
+          const chiefName = this.world.policeChiefName || 'Mercer';
+          const chiefCorrupt = this.world.aiPoliceAlignment === 'corrupt';
+          const chiefCol = chiefCorrupt ? '#c084fc' : '#4ade80';
+          const grade = this.world.stats?.crimeGrade || 'B';
+          const crimeVoteMod = grade === 'S' ? '+3%' : (grade === 'A' ? '+1%' : (grade === 'B' ? '0%' : (grade === 'C' ? '-4%' : (grade === 'D' ? '-8%' : '-14%'))));
+          const ncCfg = CONFIG.POLICE_INFLUENCE?.mayorNoConfidence || { cityCost: 6000, baseSuccessChance: 0.30 };
+          const crimeBonus = grade === 'F' ? 0.45 : (grade === 'D' ? 0.30 : (grade === 'C' ? 0.15 : 0));
+          const passPct = Math.round(Math.min(0.90, (ncCfg.baseSuccessChance ?? 0.30) + crimeBonus + (chiefCorrupt ? 0.20 : 0)) * 100);
+          const ncCd = pi.mayorNoConfidenceCooldownMonths || 0;
+          const canNC = ncCd <= 0 && this.world.money >= (ncCfg.cityCost ?? 6000);
+          const hasLobbyReq = Boolean(pi.aiPendingStationLobbyRequest);
+          const canApproveSt = this.world.money >= 1200;
+          return `
+            <div id="mayor-comm-panel-police">
+              <div style="background:rgba(15,28,54,0.92);border:1px solid rgba(56,189,248,0.4);border-radius:8px;padding:10px 12px;margin-bottom:10px;">
+                <div class="insp-row">
+                  <span>Active AI Police Chief:</span>
+                  <strong style="color:${chiefCol};">Chief ${chiefName} (${chiefCorrupt ? '🟣 CORRUPT' : '🟢 MORAL'}) • ${(this.world.aiPoliceStance || 'watchdog').toUpperCase()}</strong>
+                </div>
+                <div class="insp-row">
+                  <span>City Crime &amp; Public Order:</span>
+                  <span>Crime <strong>${this.world.stats?.avgCrime || 0}% (Grade ${grade})</strong> • Poor crime control hurts your re-election standing</span>
+                </div>
+                <div class="insp-row">
+                  <span>Chief Live Activity:</span>
+                  <strong style="color:#38bdf8;">${this.world.aiPoliceActivity || 'Dispatching Patrols'}${this.world.aiPoliceRunningForMayor ? ' (🗳 RUNNING AGAINST YOU!)' : ''}</strong>
+                </div>
+                ${(pi.mayorBadPressMonths || 0) > 0 ? `<div class="insp-row"><span style="color:#f87171;">Precinct Bad Press Active:</span><strong style="color:#f87171;">Election Standing Damaged (${pi.mayorBadPressMonths} mo)</strong></div>` : ''}
+                ${pi.mayorIneligibleNextElection ? `<div class="insp-row"><span style="color:#f43f5e;">⚖ IMPEACHMENT HEARING RULING:</span><strong style="color:#f43f5e;">DEEMED INELIGIBLE TO RUN NEXT ELECTION!</strong></div>` : ''}
+                ${(pi.corruptionCrimeSurgeMonths || 0) > 0 ? `<div class="insp-row"><span style="color:#fb923c;">🚨 Unrest Active:</span><strong style="color:#fb923c;">Corruption Rumors Emboldening Street Crime (${pi.corruptionCrimeSurgeMonths} mo)</strong></div>` : ''}
+              </div>
 
-      <!-- BOTTOM 4-MENU DOCK (MAIN + COMMERCE + PUBLIC SAFETY [SOON] + PUBLIC RELATIONS [SOON]) -->
+              ${hasLobbyReq ? `
+                <div class="bm-inf-card" style="border-color:#fde047;background:rgba(30,24,10,0.88);display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+                  <div>
+                    <div style="font-size:12px;font-weight:800;color:#fde047;">🚓 PENDING STATION LOBBY REQUEST FROM CHIEF ${chiefName.toUpperCase()}</div>
+                    <div style="font-size:10.5px;color:#fef08a;">Chief ${chiefName} petitioned City Hall for a new 2x2 Police Station to strengthen citywide patrols.</div>
+                  </div>
+                  <div style="display:flex;gap:6px;white-space:nowrap;">
+                    <button type="button" id="btn-mayor-approve-station" class="cyber-btn small primary ${!canApproveSt ? 'unaffordable' : ''}">Approve ($1,200)</button>
+                    <button type="button" id="btn-mayor-deny-station" class="cyber-btn small">Deny</button>
+                  </div>
+                </div>
+              ` : ''}
+
+              <div class="bm-inf-card" style="border-color:rgba(244,63,94,0.55);display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:0;">
+                <div>
+                  <div style="font-size:12.5px;font-weight:800;color:#fda4af;">⚖ Call City Council No-Confidence Vote Against Chief ${chiefName}</div>
+                  <div style="font-size:10.5px;color:#cbd5e1;">
+                    Attempt to vote Chief ${chiefName} out of office and appoint a new Police Chief. More likely to pass when crime is high or the Chief is Corrupt.
+                    ${ncCd > 0 ? `<span style="color:#f87171;"> • Cooldown: ${ncCd} mo</span>` : ''}
+                  </div>
+                </div>
+                <button type="button" id="btn-mayor-no-confidence-chief" class="cyber-btn small danger ${!canNC ? 'unaffordable' : ''}" style="white-space:nowrap;">
+                  ${ncCd > 0 ? `Cooldown (${ncCd}m)` : `$${(ncCfg.cityCost ?? 6000).toLocaleString()}`}
+                </button>
+              </div>
+            </div>
+          `;
+        }
+        if (activeTab === 'pr') {
+          const jName = this.world.journalistName || 'Sloane';
+          const jCorrupt = this.world.aiJournalistAlignment === 'corrupt';
+          return `
+            <div id="mayor-comm-panel-pr">
+              <div style="background:rgba(15,28,54,0.92);border:1px solid rgba(56,189,248,0.4);border-radius:8px;padding:10px 12px;margin-bottom:10px;">
+                <div class="insp-row"><span>Active AI Journalist:</span><strong style="color:${jCorrupt ? '#c084fc' : '#22d3ee'};">Reporter ${jName} (${jCorrupt ? '🟣 CORRUPT' : '🟢 MORAL'})</strong></div>
+                <div class="insp-row"><span>Current Coverage:</span><strong style="color:#cbd5e1;">${this.world.aiJournalistActivity || 'Hunting Street Scoops'}</strong></div>
+              </div>
+              <div class="election-happiness-cols" style="margin-bottom:4px;">
+                <div class="election-col-box happy">
+                  <div class="election-col-header" style="color:#4ade80;"><span>🟢 TRANSPARENT PRESS</span><span>MORAL</span></div>
+                  <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;">
+                    <div><div style="font-size:12px;font-weight:700;color:#fff;">📰 Hold City Hall Press Conference</div><div style="font-size:10px;color:#94a3b8;">Addresses public concerns directly, clearing negative press and lifting election standing.</div></div>
+                    <button type="button" id="btn-mayor-pr-conf" class="cyber-btn small primary ${this.world.money < 4000 ? 'unaffordable' : ''}" style="white-space:nowrap;">$4,000</button>
+                  </div>
+                </div>
+                <div class="election-col-box corrupt">
+                  <div class="election-col-header" style="color:#c084fc;"><span>🟣 BACKROOM SPIN</span><span>CORRUPT</span></div>
+                  <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;border-color:rgba(168,85,247,0.45);">
+                    <div><div style="font-size:12px;font-weight:700;color:#fff;">🟣 Pay Off Newsroom for Puff Pieces</div><div style="font-size:10px;color:#94a3b8;">Buys glowing pro-Mayor spin from a Corrupt Newsroom. Risky if the Editor is Moral.</div></div>
+                    <button type="button" id="btn-mayor-pr-payoff" class="cyber-btn small corrupt-purple ${this.world.money < 12000 ? 'unaffordable' : ''}" style="white-space:nowrap;">$12,000</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+        return mainTabHtml;
+      })()}
+
+      <!-- BOTTOM 4-MENU DOCK (MAIN + COMMERCE + PUBLIC SAFETY + PUBLIC RELATIONS) -->
       <div class="tablet-influence-dock">
         <div class="tablet-influence-tabs" style="justify-content:space-between;width:100%;">
           <button type="button" class="cat-btn ${activeTab === 'main' ? 'active' : ''}" data-mc-tab="main" style="--cat-color:#fde047;flex:1;justify-content:center;">
@@ -2488,13 +3494,13 @@ class StreetExplorationView {
             <span class="cat-icon">💼</span>
             <span class="cat-label">COMMERCE</span>
           </button>
-          <button type="button" class="cat-btn tablet-tab-coming-soon" disabled style="flex:1;justify-content:center;" title="Coming Soon: Police & Public Safety Directives">
+          <button type="button" class="cat-btn ${activeTab === 'police' ? 'active' : ''}" data-mc-tab="police" style="--cat-color:#f43f5e;flex:1;justify-content:center;">
             <span class="cat-icon">🚓</span>
-            <span class="cat-label">PUBLIC SAFETY (SOON)</span>
+            <span class="cat-label">PUBLIC SAFETY</span>
           </button>
-          <button type="button" class="cat-btn tablet-tab-coming-soon" disabled style="flex:1;justify-content:center;" title="Coming Soon: Public Relations & Press Directives">
+          <button type="button" class="cat-btn ${activeTab === 'pr' ? 'active' : ''}" data-mc-tab="pr" style="--cat-color:#22d3ee;flex:1;justify-content:center;">
             <span class="cat-icon">📰</span>
-            <span class="cat-label">PUBLIC RELATIONS (SOON)</span>
+            <span class="cat-label">PUBLIC RELATIONS</span>
           </button>
         </div>
       </div>
@@ -2507,6 +3513,51 @@ class StreetExplorationView {
         if (nextTab === this.mayorCommunityTab) return;
         this.openMayorCommunityModal(nextTab);
       });
+    });
+
+    // Wire up PUBLIC RELATIONS Tab buttons
+    document.getElementById('btn-mayor-pr-conf')?.addEventListener('click', () => {
+      const res = this.world.mayorMediaAction('press_conference');
+      if (res.ok) { if (window.cyberAudio) window.cyberAudio.playUpgrade(); this.updateStreetHUD(); this.openMayorCommunityModal('pr'); }
+      else { if (window.cyberAudio) window.cyberAudio.playError(); alert(res.reason); }
+    });
+    document.getElementById('btn-mayor-pr-payoff')?.addEventListener('click', () => {
+      const res = this.world.mayorMediaAction('pay_puff_pieces');
+      if (res.ok) { if (window.cyberAudio) window.cyberAudio.playUpgrade(); this.updateStreetHUD(); this.openMayorCommunityModal('pr'); }
+      else { if (window.cyberAudio) window.cyberAudio.playError(); alert(res.reason); this.openMayorCommunityModal('pr'); }
+    });
+
+    // Wire up PUBLIC SAFETY Tab buttons (No-Confidence Vote & Station Lobby Response)
+    document.getElementById('btn-mayor-no-confidence-chief')?.addEventListener('click', () => {
+      const res = this.world.callMayorNoConfidenceOnChief(false);
+      if (res.ok) {
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        this.updateStreetHUD();
+        this.openMayorCommunityModal('police');
+      } else {
+        if (window.cyberAudio) window.cyberAudio.playError();
+        alert(res.reason);
+      }
+    });
+    document.getElementById('btn-mayor-approve-station')?.addEventListener('click', () => {
+      if (this.world.money < 1200) {
+        if (window.cyberAudio) window.cyberAudio.playError();
+        alert('Insufficient City Funds ($1,200 required).');
+        return;
+      }
+      this.world.money -= 1200;
+      if (this.world.policeInfluence) this.world.policeInfluence.aiPendingStationLobbyRequest = false;
+      const pos = this.world.buildLobbiedPoliceStation();
+      if (window.cyberAudio) window.cyberAudio.playUpgrade();
+      this.world.addAlert(`🚓 STATION APPROVED: Built a new 2x2 Police Station${pos ? ` at ${this.world.formatSquare(pos.x, pos.y)}` : ''} for Chief ${this.world.policeChiefName}!`, 'combo', pos || null);
+      this.updateStreetHUD();
+      this.openMayorCommunityModal('police');
+    });
+    document.getElementById('btn-mayor-deny-station')?.addEventListener('click', () => {
+      if (this.world.policeInfluence) this.world.policeInfluence.aiPendingStationLobbyRequest = false;
+      if (window.cyberAudio) window.cyberAudio.playClick();
+      this.world.addAlert(`📋 STATION REQUEST DENIED: Chief ${this.world.policeChiefName}'s expansion petition was declined.`, 'info');
+      this.openMayorCommunityModal('police');
     });
 
     // Wire up Resign at End of Term checkbox & Role Radio
@@ -2592,6 +3643,888 @@ class StreetExplorationView {
     modal.classList.remove('hidden');
   }
 
+
+  // Opens the Police HQ Chief's Desk 4-Tab Intermediary Command & Inter-Role Influence Window
+  // Tabs: MAIN (Run for Mayor & Precinct Status) | MAYOR | BUSINESS MAN | JOURNALIST (SOON)
+  openPoliceHQCommandModal(forcedTab = null, isOddYearPrompt = false) {
+    const modal = document.getElementById('police-hq-command-modal');
+    const titleEl = document.getElementById('police-hq-command-title');
+    const subEl = document.getElementById('police-hq-command-subtitle');
+    const bodyEl = document.getElementById('police-hq-command-body');
+    if (!modal || !bodyEl) return;
+    if (window.cyberAudio) window.cyberAudio.playClick();
+
+    if (forcedTab && ['main', 'mayor', 'businessman', 'journalist'].includes(forcedTab)) {
+      this.policeDeskTab = forcedTab;
+    } else if (!['main', 'mayor', 'businessman', 'journalist'].includes(this.policeDeskTab)) {
+      this.policeDeskTab = 'main';
+    }
+    const activeTab = this.policeDeskTab;
+
+    this.world.recalculateTotals();
+    if (!this.world.policeInfluence) this.world.policeInfluence = this.world.createDefaultPoliceInfluence();
+    const pi = this.world.policeInfluence;
+    const piCfg = CONFIG.POLICE_INFLUENCE || {};
+    const staff = this.world.getPoliceStaffSummary();
+    const bs = this.world.businessStats || {};
+
+    const chiefName = this.world.policeChiefName || 'Mercer';
+    const mayorName = this.world.mayorName || 'Charles';
+    const bmName = this.world.businessmanName || 'Vance';
+    const chiefAlign = this.world.getPoliceAlignment();
+    const mayorAlign = this.world.aiMayorAlignment === 'corrupt' ? 'corrupt' : 'good';
+    const bmAlign = this.world.aiBusinessmanAlignment === 'corrupt' ? 'corrupt' : 'good';
+    const sameAlignAsMayor = chiefAlign === mayorAlign;
+    const lobbyChancePct = Math.round(this.world.getPoliceLobbyStationChance() * 100);
+    const isElectionYear = (this.world.year % 2 === 1);
+    const isRunning = Boolean(this.world.playerRunningForMayor);
+    const nextElectionYear = (this.world.year % 2 === 0) ? this.world.year + 2 : this.world.year + 1;
+
+    if (titleEl) {
+      titleEl.textContent = isOddYearPrompt
+        ? `🗳 ELECTION YEAR ${this.world.year} — CHIEF ${chiefName.toUpperCase()} FOR MAYOR`
+        : `CHIEF ${chiefName.toUpperCase()}'S COMMAND TERMINAL`;
+    }
+    if (subEl) {
+      subEl.textContent = `CLEAN ACTIONS USE ★ CREDIBILITY ONLY • CORRUPT ACTIONS USE $ PERSONAL FUNDS ONLY`;
+    }
+
+    const oddYearBanner = isOddYearPrompt
+      ? `<div style="background:rgba(30,24,10,0.92);border:1.5px solid #fde047;border-radius:7px;padding:10px 12px;margin-bottom:10px;font-size:12px;color:#fef08a;line-height:1.45;">
+          <strong>🗳 ELECTION YEAR ${this.world.year} HAS BEGUN!</strong> You are running against AI Mayor ${mayorName}. Select Moral (★ Credibility) or Corrupt ($ Personal Funds) campaign options below, then close the terminal to resume!
+        </div>`
+      : '';
+
+    // TAB 1: MAIN (Precinct Standing + Run for Mayor + Election-Year Single-Currency Campaign)
+    let campaignSectionHtml = '';
+    if (isRunning) {
+      if (isElectionYear) {
+        const opts = this.world.getPoliceCampaignOptions();
+        const activeCat = this.world.getActivePoliceCampaignCategory();
+        const renderOpt = (opt) => {
+          const isChecked = Boolean(this.world.policeActiveCampaignOptions?.[opt.id]);
+          const isLocked = Boolean(activeCat && activeCat !== opt.category);
+          const isMoral = opt.category === 'moral';
+          const borderCol = isChecked ? (isMoral ? '#4ade80' : '#a855f7') : 'rgba(56,189,248,0.3)';
+          const costTxt = opt.currency === 'credibility' ? `${opt.cost} ★/mo` : `$${opt.cost.toLocaleString()}/mo`;
+          return `
+            <label class="campaign-option-card" style="cursor:${isLocked ? 'not-allowed' : 'pointer'};opacity:${isLocked ? '0.45' : '1'};border-color:${borderCol};">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;">
+                <input type="checkbox" class="police-campaign-chk" data-pol-camp-id="${opt.id}" ${isChecked ? 'checked' : ''} ${isLocked ? 'disabled' : ''} style="width:16px;height:16px;accent-color:${isMoral ? '#4ade80' : '#a855f7'};cursor:${isLocked ? 'not-allowed' : 'pointer'};" />
+                <span style="font-size:12px;font-weight:700;color:#fff;">${opt.name}</span>
+              </div>
+              <div style="font-size:11.5px;font-weight:800;color:${isMoral ? '#38bdf8' : '#c084fc'};white-space:nowrap;">${costTxt}</div>
+            </label>
+          `;
+        };
+        const moralHtml = opts.filter(o => o.category === 'moral').map(renderOpt).join('');
+        const corruptHtml = opts.filter(o => o.category === 'corrupt').map(renderOpt).join('');
+        campaignSectionHtml = `
+          <div class="election-campaign-section" style="margin-top:10px;">
+            <div style="font-size:11.5px;font-weight:800;color:#fde047;margin-bottom:8px;">
+              🗳 CHALLENGER CAMPAIGN OPTIONS (ELECTION YEAR ${this.world.year}) — MORAL (★) &amp; CORRUPT ($) ARE MUTUALLY EXCLUSIVE
+            </div>
+            <div class="election-happiness-cols" style="margin-bottom:0;">
+              <div class="election-col-box happy">
+                <div class="election-col-header" style="color:#4ade80;"><span>🟢 MORAL (★ CREDIBILITY ONLY)</span><span>${activeCat === 'corrupt' ? '🔒 LOCKED' : 'MONTHLY'}</span></div>
+                <div class="campaign-options-list">${moralHtml}</div>
+              </div>
+              <div class="election-col-box corrupt">
+                <div class="election-col-header" style="color:#c084fc;"><span>🟣 CORRUPT ($ FUNDS ONLY)</span><span>${activeCat === 'moral' ? '🔒 LOCKED' : 'MONTHLY'}</span></div>
+                <div class="campaign-options-list">${corruptHtml}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        campaignSectionHtml = `
+          <div style="margin-top:10px;padding:10px 12px;background:rgba(15,23,42,0.85);border:1px solid #38bdf8;border-radius:6px;font-size:11.5px;color:#bae6fd;">
+            ✓ You are registered to run for Mayor in the <strong>Jan 1, ${nextElectionYear}</strong> election! Campaign spending unlocks on <strong>Jan 1, ${nextElectionYear - 1}</strong> (odd election year).
+          </div>
+        `;
+      }
+    }
+
+    const oversightBannerHtml = pi.oversightHearingPending
+      ? `<div style="background:rgba(60,12,24,0.92);border:1.5px solid #f43f5e;border-radius:7px;padding:10px 12px;margin-bottom:10px;">
+          <div style="font-size:12px;font-weight:800;color:#fda4af;margin-bottom:5px;">⚖ CITY COUNCIL NO-CONFIDENCE HEARING PENDING!</div>
+          <div style="font-size:11px;color:#fecdd3;margin-bottom:8px;">Mayor ${mayorName} moved to censure Chief ${chiefName} over city crime! Defend your record with Credibility, quietly bribe councilors, or accept 6-month censure (-1 officer cap &amp; -10% vote).</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="btn-pi-oversight-defend" class="cyber-btn small primary ${(this.world.policeCredibility || 0) < 200 ? 'unaffordable' : ''}">Defend (200 ★)</button>
+            <button type="button" id="btn-pi-oversight-bribe" class="cyber-btn small corrupt-purple ${(this.world.policeMoney || 0) < 15000 ? 'unaffordable' : ''}">Bribe Council ($15,000 • 20% Leak)</button>
+            <button type="button" id="btn-pi-oversight-accept" class="cyber-btn small danger">Accept Censure</button>
+          </div>
+        </div>`
+      : '';
+
+    const upgs = CONFIG.POLICE_UPGRADES || {};
+    const curUpgs = this.world.policeUpgrades || {};
+    const upgradeCardsHtml = Object.values(upgs).map(u => {
+      const owned = Boolean(curUpgs[u.id]);
+      const canCred = (this.world.policeCredibility || 0) >= u.credCost;
+      const canCash = (this.world.policeMoney || 0) >= u.cashCost;
+      return `
+        <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;border-color:${owned ? '#4ade80' : 'rgba(56,189,248,0.35)'};">
+          <div>
+            <div style="font-size:11.5px;font-weight:800;color:${owned ? '#4ade80' : '#fff'};">${owned ? '✓ ' : '⚙ '}${u.name}</div>
+            <div style="font-size:10px;color:#94a3b8;">${u.desc}</div>
+          </div>
+          ${owned
+            ? `<span style="font-size:10.5px;font-weight:800;color:#4ade80;white-space:nowrap;">INSTALLED</span>`
+            : `<div style="display:flex;gap:5px;white-space:nowrap;">
+                 <button type="button" class="cyber-btn small primary btn-pi-upgrade ${!canCred ? 'unaffordable' : ''}" data-upg-id="${u.id}" data-upg-cur="credibility">${u.credCost} ★</button>
+                 <button type="button" class="cyber-btn small corrupt-purple btn-pi-upgrade ${!canCash ? 'unaffordable' : ''}" data-upg-id="${u.id}" data-upg-cur="funds">$${(u.cashCost / 1000).toFixed(0)}k</button>
+               </div>`}
+        </div>
+      `;
+    }).join('');
+
+    const mainTabHtml = `
+      ${oversightBannerHtml}
+      <div style="background:rgba(15,28,54,0.9);border:1px solid rgba(56,189,248,0.4);border-radius:8px;padding:12px;">
+        <div class="insp-row"><span>Precinct Stations &amp; Staff:</span> <strong style="color:#38bdf8;">${staff.onlineStations}/${staff.totalStations} Stations • ${staff.availableStaff}/${staff.totalStaff} Ready Officers${(pi.oversightPenaltyMonths || 0) > 0 ? ` <span style="color:#f87171;">(-1 Censure ${pi.oversightPenaltyMonths}m)</span>` : ''}</strong></div>
+        <div class="insp-row"><span>City Crime / Control Grade:</span> <strong style="color:#4ade80;">${this.world.stats.avgCrime || 0}% • Grade ${this.world.stats.crimeGrade || 'B'} (${this.world.stats.patrolCoveragePct || 0}% Patrol Cov.)</strong></div>
+        <div class="insp-row"><span>Impeachment Rulings / Business Shutdowns:</span> <strong>${pi.mayorImpeachments || 0} Barred/Impeached • ${pi.bizShutdownsCount || 0} Businesses Shut Down</strong></div>
+        ${(pi.corruptionCrimeSurgeMonths || 0) > 0 ? `<div class="insp-row"><span style="color:#fb923c;">🚨 Corruption Crime Surge:</span> <strong style="color:#fb923c;">+20% Citywide Crime (${pi.corruptionCrimeSurgeMonths} mo left)</strong></div>` : ''}
+
+        <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(56,189,248,0.25);">
+          <div style="font-size:11px;font-weight:800;color:#7dd3fc;margin-bottom:6px;letter-spacing:0.5px;">⚙ PRECINCT UPGRADES (BUY EXCLUSIVELY WITH ★ CREDIBILITY OR $ FUNDS)</div>
+          ${upgradeCardsHtml}
+        </div>
+
+        <div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(56,189,248,0.25);">
+          <label class="campaign-option-card" style="cursor:pointer;border-color:${isRunning ? '#fde047' : 'rgba(56,189,248,0.35)'};">
+            <div style="display:flex;align-items:center;gap:10px;flex:1;">
+              <input type="checkbox" id="chk-police-run-mayor" ${isRunning ? 'checked' : ''} style="width:18px;height:18px;accent-color:#fde047;cursor:pointer;" />
+              <div>
+                <div style="font-size:13px;font-weight:800;color:#fde047;">🗳 RUN FOR MAYOR (JAN 1, ${nextElectionYear})</div>
+                <div style="font-size:10.5px;color:#cbd5e1;">Challenge AI Mayor ${mayorName} in the next municipal election using ★ Credibility (Moral) or $ Personal Funds (Corrupt). If Mayor loses, you take City Hall!</div>
+              </div>
+            </div>
+            <strong style="color:${isRunning ? '#4ade80' : '#94a3b8'};font-size:11px;">${isRunning ? 'CANDIDATE ✓' : 'OFF'}</strong>
+          </label>
+          ${campaignSectionHtml}
+        </div>
+      </div>
+    `;
+
+    // TAB 2: AFFECTING THE MAYOR (Clean = Credibility ONLY vs Corrupt = Personal Funds ONLY)
+    const mayorCd = pi.mayorActionCooldownMonths || 0;
+    const lobbyStreak = pi.lobbyFailStreak || 0;
+    const canEndorse = (this.world.policeCredibility || 0) >= (piCfg.endorseMayor?.credMonthly ?? 120);
+    const canLobbyCred = (this.world.policeCredibility || 0) >= (piCfg.lobbyStationCred?.credCost ?? 1000);
+    const canInvMayor = mayorCd <= 0 && (this.world.policeCredibility || 0) >= (piCfg.investigateMayor?.credCost ?? 250);
+    const canLobbyFunds = (this.world.policeMoney || 0) >= (piCfg.lobbyStationFunds?.cashCost ?? 50000);
+    const canPlantMayor = mayorCd <= 0 && (this.world.policeMoney || 0) >= (piCfg.plantEvidenceMayor?.cashCost ?? 15000);
+
+    const mayorTabHtml = `
+      <div class="election-happiness-cols" style="margin-bottom:4px;">
+        <!-- MORAL / CREDIBILITY ONLY COLUMN -->
+        <div class="election-col-box happy">
+          <div class="election-col-header" style="color:#4ade80;">
+            <span>🟢 MORAL (★ CREDIBILITY ONLY)</span>
+            <span>${pi.mayorIneligibleNextElection ? '⚖ BARRED NEXT VOTE' : 'MORAL PATH'}</span>
+          </div>
+
+          <label class="campaign-option-card" style="cursor:pointer;margin-bottom:7px;border-color:${pi.endorseMayor ? '#4ade80' : 'rgba(56,189,248,0.3)'};">
+            <div style="display:flex;align-items:center;gap:8px;flex:1;">
+              <input type="checkbox" class="police-inf-toggle" data-pi-key="endorseMayor" ${pi.endorseMayor ? 'checked' : ''} style="width:16px;height:16px;accent-color:#4ade80;cursor:pointer;" />
+              <div>
+                <div style="font-size:12px;font-weight:700;color:#fff;">🤝 Public Safety Endorsement</div>
+                <div style="font-size:10px;color:#94a3b8;">Publicly backs Mayor ${mayorName}, strengthening City Hall cooperation and precinct funding.</div>
+              </div>
+            </div>
+            <div style="font-size:11px;font-weight:800;color:#38bdf8;white-space:nowrap;">${(piCfg.endorseMayor?.credMonthly ?? 120)} ★/mo</div>
+          </label>
+
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div>
+              <div style="font-size:12px;font-weight:700;color:#fff;">🚓 Lobby for New Police Station</div>
+              <div style="font-size:10px;color:#94a3b8;">
+                Petitions City Hall to authorize a new 2x2 Police Station (+6 officers). Stronger odds when aligned with the Mayor.
+              </div>
+            </div>
+            <button type="button" id="btn-pi-lobby-cred" class="cyber-btn small primary ${!canLobbyCred ? 'unaffordable' : ''}" style="white-space:nowrap;">1,000 ★</button>
+          </div>
+
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;">
+            <div>
+              <div style="font-size:12px;font-weight:700;color:#fff;">🔍 Investigate Mayor ${mayorName}</div>
+              <div style="font-size:10px;color:#94a3b8;">Launches a formal City Hall probe, generating severe bad press and an impeachment eligibility hearing. ${mayorCd > 0 ? `<span style="color:#f87171;">• CD: ${mayorCd}m</span>` : ''}</div>
+            </div>
+            <button type="button" id="btn-pi-inv-mayor" class="cyber-btn small primary ${!canInvMayor ? 'unaffordable' : ''}" style="white-space:nowrap;">${mayorCd > 0 ? `CD ${mayorCd}m` : '250 ★'}</button>
+          </div>
+        </div>
+
+        <!-- CORRUPT / PERSONAL FUNDS ONLY COLUMN -->
+        <div class="election-col-box corrupt">
+          <div class="election-col-header" style="color:#c084fc;">
+            <span>🟣 CORRUPT ($ FUNDS ONLY)</span>
+            <span>SLUSH PATH</span>
+          </div>
+
+          <label class="campaign-option-card" style="cursor:pointer;margin-bottom:7px;border-color:${pi.buryCityHallTips ? '#a855f7' : 'rgba(56,189,248,0.3)'};">
+            <div style="display:flex;align-items:center;gap:8px;flex:1;">
+              <input type="checkbox" class="police-inf-toggle" data-pi-key="buryCityHallTips" ${pi.buryCityHallTips ? 'checked' : ''} style="width:16px;height:16px;accent-color:#a855f7;cursor:pointer;" />
+              <div>
+                <div style="font-size:12px;font-weight:700;color:#fff;">🟣 Bury City Hall Tips</div>
+                <div style="font-size:10px;color:#94a3b8;">Protect City Hall quietly in exchange for monthly hush money.</div>
+              </div>
+            </div>
+            <div style="font-size:11px;font-weight:800;color:#4ade80;white-space:nowrap;">+$2,500/mo</div>
+          </label>
+
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;border-color:rgba(168,85,247,0.45);">
+            <div>
+              <div style="font-size:12px;font-weight:700;color:#fff;">🟣 Backroom Station Deal</div>
+              <div style="font-size:10px;color:#94a3b8;">
+                Quietly lobbies City Hall to build a new 2x2 Police Station (+6 officers). Stronger odds when aligned with the Mayor.
+              </div>
+            </div>
+            <button type="button" id="btn-pi-lobby-funds" class="cyber-btn small corrupt-purple ${!canLobbyFunds ? 'unaffordable' : ''}" style="white-space:nowrap;">$50,000</button>
+          </div>
+
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;border-color:rgba(168,85,247,0.45);">
+            <div>
+              <div style="font-size:12px;font-weight:700;color:#fff;">🟣 Plant Evidence on Mayor ${mayorName}</div>
+              <div style="font-size:10px;color:#94a3b8;">Fabricates incriminating City Hall files to spark bad press and an impeachment hearing. Carries leak risk. ${mayorCd > 0 ? `<span style="color:#f87171;">• CD: ${mayorCd}m</span>` : ''}</div>
+            </div>
+            <button type="button" id="btn-pi-plant-mayor" class="cyber-btn small corrupt-purple ${!canPlantMayor ? 'unaffordable' : ''}" style="white-space:nowrap;">${mayorCd > 0 ? `CD ${mayorCd}m` : '$15,000'}</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // TAB 3: AFFECTING THE BUSINESS MAN (Moral = Credibility ONLY vs Corrupt = Personal Funds ONLY)
+    const bizCd = pi.bizActionCooldownMonths || 0;
+    const canInvBiz = bizCd <= 0 && (this.world.policeCredibility || 0) >= (piCfg.investigateBusiness?.credCost ?? 180);
+    const canPlantBiz = bizCd <= 0 && (this.world.policeMoney || 0) >= (piCfg.plantEvidenceBusiness?.cashCost ?? 12000);
+    const bizPenaltyBadge = (pi.bizProfitPenaltyMonths || 0) > 0
+      ? `<span style="color:#f87171;">CRACKDOWN ACTIVE (${pi.bizProfitPenaltyMonths}mo)</span>`
+      : `<span>${bs.ownedCount || 0} OWNED (${bs.corruptCount || 0} CORRUPT)</span>`;
+
+    const bizTabHtml = `
+      <div class="election-happiness-cols" style="margin-bottom:4px;">
+        <!-- MORAL / CREDIBILITY ONLY COLUMN -->
+        <div class="election-col-box happy">
+          <div class="election-col-header" style="color:#4ade80;">
+            <span>🟢 MORAL (★ CREDIBILITY ONLY)</span>
+            ${bizPenaltyBadge}
+          </div>
+
+          <label class="campaign-option-card" style="cursor:pointer;margin-bottom:7px;border-color:${pi.commercialEscorts ? '#4ade80' : 'rgba(56,189,248,0.3)'};">
+            <div style="display:flex;align-items:center;gap:8px;flex:1;">
+              <input type="checkbox" class="police-inf-toggle" data-pi-key="commercialEscorts" ${pi.commercialEscorts ? 'checked' : ''} style="width:16px;height:16px;accent-color:#4ade80;cursor:pointer;" />
+              <div>
+                <div style="font-size:12px;font-weight:700;color:#fff;">🛡 Commercial Security Escorts</div>
+                <div style="font-size:10px;color:#94a3b8;">Supports Executive ${bmName}'s commercial districts and bolsters precinct patrols.</div>
+              </div>
+            </div>
+            <div style="font-size:11px;font-weight:800;color:#38bdf8;white-space:nowrap;">${(piCfg.commercialEscorts?.credMonthly ?? 80)} ★/mo</div>
+          </label>
+
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;">
+            <div>
+              <div style="font-size:12px;font-weight:700;color:#fff;">🔍 Investigate ${bmName}'s Businesses</div>
+              <div style="font-size:10px;color:#94a3b8;">Audits Corrupt properties, hurting profits, levying fines, and risking license revocations. ${bizCd > 0 ? `<span style="color:#f87171;">• CD: ${bizCd}m</span>` : ''}</div>
+            </div>
+            <button type="button" id="btn-pi-inv-biz" class="cyber-btn small primary ${!canInvBiz ? 'unaffordable' : ''}" style="white-space:nowrap;">${bizCd > 0 ? `CD ${bizCd}m` : '180 ★'}</button>
+          </div>
+        </div>
+
+        <!-- CORRUPT / PERSONAL FUNDS ONLY COLUMN -->
+        <div class="election-col-box corrupt">
+          <div class="election-col-header" style="color:#c084fc;">
+            <span>🟣 CORRUPT ($ FUNDS ONLY)</span>
+            <span>SLUSH PATH</span>
+          </div>
+
+          <label class="campaign-option-card" style="cursor:pointer;margin-bottom:7px;border-color:${pi.protectionPact ? '#a855f7' : 'rgba(56,189,248,0.3)'};">
+            <div style="display:flex;align-items:center;gap:8px;flex:1;">
+              <input type="checkbox" class="police-inf-toggle" data-pi-key="protectionPact" ${pi.protectionPact ? 'checked' : ''} style="width:16px;height:16px;accent-color:#a855f7;cursor:pointer;" />
+              <div>
+                <div style="font-size:12px;font-weight:700;color:#fff;">🟣 Protection Pact ("Look the Other Way")</div>
+                <div style="font-size:10px;color:#94a3b8;">Shield ${bmName}'s corrupt shops for monthly protection envelopes.</div>
+              </div>
+            </div>
+            <div style="font-size:11px;font-weight:800;color:#4ade80;white-space:nowrap;">+$${(2000 + (bs.corruptCount || 0) * 400).toLocaleString()}/mo</div>
+          </label>
+
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;border-color:rgba(168,85,247,0.45);">
+            <div>
+              <div style="font-size:12px;font-weight:700;color:#fff;">🟣 Plant Evidence on ${bmName}'s Shops</div>
+              <div style="font-size:10px;color:#94a3b8;">Frames properties for fines, profit losses, and forced shutdowns—even Moral shops. Carries leak risk. ${bizCd > 0 ? `<span style="color:#f87171;">• CD: ${bizCd}m</span>` : ''}</div>
+            </div>
+            <button type="button" id="btn-pi-plant-biz" class="cyber-btn small corrupt-purple ${!canPlantBiz ? 'unaffordable' : ''}" style="white-space:nowrap;">${bizCd > 0 ? `CD ${bizCd}m` : '$12,000'}</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const jName = this.world.journalistName || 'Sloane';
+    const jCorrupt = this.world.aiJournalistAlignment === 'corrupt';
+    const jourTabHtml = `
+      <div style="background:rgba(15,28,54,0.92);border:1px solid rgba(56,189,248,0.4);border-radius:8px;padding:10px 12px;margin-bottom:10px;">
+        <div class="insp-row"><span>Active AI Journalist:</span><strong style="color:${jCorrupt ? '#c084fc' : '#22d3ee'};">Reporter ${jName} (${jCorrupt ? '🟣 CORRUPT' : '🟢 MORAL'})</strong></div>
+        <div class="insp-row"><span>Newsroom Activity:</span><strong style="color:#cbd5e1;">${this.world.aiJournalistActivity || 'Hunting Street Scoops'}</strong></div>
+      </div>
+      <div class="election-happiness-cols" style="margin-bottom:4px;">
+        <div class="election-col-box happy">
+          <div class="election-col-header" style="color:#4ade80;"><span>🟢 MORAL (★ CREDIBILITY ONLY)</span><span>PRESS BRIEFING</span></div>
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;">
+            <div><div style="font-size:12px;font-weight:700;color:#fff;">📰 Crime-Stats Press Briefing</div><div style="font-size:10px;color:#94a3b8;">Rallies public tip-lines and community cooperation to help suppress street crime.</div></div>
+            <button type="button" id="btn-pi-jour-briefing" class="cyber-btn small primary ${(this.world.policeCredibility || 0) < 180 ? 'unaffordable' : ''}" style="white-space:nowrap;">180 ★</button>
+          </div>
+        </div>
+        <div class="election-col-box corrupt">
+          <div class="election-col-header" style="color:#c084fc;"><span>🟣 CORRUPT ($ FUNDS ONLY)</span><span>KILL STORY</span></div>
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;border-color:rgba(168,85,247,0.45);">
+            <div><div style="font-size:12px;font-weight:700;color:#fff;">🟣 Pay Newsroom to Bury Precinct Leaks</div><div style="font-size:10px;color:#94a3b8;">Silences precinct scandal coverage with a Corrupt Editor. Risky if the Editor is Moral.</div></div>
+            <button type="button" id="btn-pi-jour-bury" class="cyber-btn small corrupt-purple ${(this.world.policeMoney || 0) < 10000 ? 'unaffordable' : ''}" style="white-space:nowrap;">$10,000</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const tabContent = activeTab === 'mayor' ? mayorTabHtml
+      : (activeTab === 'businessman' ? bizTabHtml
+      : (activeTab === 'journalist' ? jourTabHtml : mainTabHtml));
+    const alignBadge = chiefAlign === 'corrupt'
+      ? `<strong style="color:#c084fc;">🟣 CORRUPT CHIEF</strong>`
+      : `<strong style="color:#4ade80;">🟢 MORAL CHIEF</strong>`;
+
+    bodyEl.innerHTML = `
+      ${oddYearBanner}
+      <div style="background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.45);border-radius:8px;padding:10px 12px;margin-bottom:12px;">
+        <div class="insp-row">
+          <span>Credibility (Uncapped) / Personal Funds:</span>
+          <span><strong style="color:#38bdf8;font-size:14px;">★ ${(this.world.policeCredibility || 0).toLocaleString()}</strong> &nbsp;|&nbsp; <strong style="color:#4ade80;font-size:14px;">$${(this.world.policeMoney || 0).toLocaleString()}</strong></span>
+        </div>
+        <div class="insp-row">
+          <span>Your Alignment / Incumbent AI Mayor:</span>
+          <span>${alignBadge} &nbsp;•&nbsp; <strong style="color:${mayorAlign === 'corrupt' ? '#c084fc' : '#4ade80'};">Mayor ${mayorName} (${(mayorAlign === 'corrupt' ? 'CORRUPT' : 'MORAL')})</strong> ${sameAlignAsMayor ? '<span style="color:#4ade80;font-weight:800;">[3× LOBBY MATCH!]</span>' : ''}</span>
+        </div>
+        <div class="insp-row">
+          <span>Active Business Tycoon:</span>
+          <strong style="color:${bmAlign === 'corrupt' ? '#c084fc' : '#4ade80'};">Executive ${bmName} (${(bmAlign === 'corrupt' ? 'CORRUPT' : 'MORAL')}) • ${bs.ownedCount || 0} Properties ($${(this.world.businessMoney || 0).toLocaleString()} Cash)</strong>
+        </div>
+      </div>
+
+      ${tabContent}
+
+      <!-- BOTTOM 4-MENU DOCK (MAIN + MAYOR + BUSINESS MAN + JOURNALIST [SOON]) -->
+      <div class="tablet-influence-dock">
+        <div class="tablet-influence-tabs" style="justify-content:space-between;width:100%;">
+          <button type="button" class="cat-btn ${activeTab === 'main' ? 'active' : ''}" data-police-desk-tab="main" style="--cat-color:#fde047;flex:1;justify-content:center;">
+            <span class="cat-icon">🚓</span>
+            <span class="cat-label">MAIN</span>
+          </button>
+          <button type="button" class="cat-btn ${activeTab === 'mayor' ? 'active' : ''}" data-police-desk-tab="mayor" style="--cat-color:#38bdf8;flex:1;justify-content:center;">
+            <span class="cat-icon">🏛</span>
+            <span class="cat-label">MAYOR</span>
+          </button>
+          <button type="button" class="cat-btn ${activeTab === 'businessman' ? 'active' : ''}" data-police-desk-tab="businessman" style="--cat-color:#fbbf24;flex:1;justify-content:center;">
+            <span class="cat-icon">💼</span>
+            <span class="cat-label">BUSINESS MAN</span>
+          </button>
+          <button type="button" class="cat-btn ${activeTab === 'journalist' ? 'active' : ''}" data-police-desk-tab="journalist" style="--cat-color:#22d3ee;flex:1;justify-content:center;">
+            <span class="cat-icon">📰</span>
+            <span class="cat-label">JOURNALIST</span>
+          </button>
+        </div>
+      </div>
+    `;
+
+    // Wire Bottom 4-Tab Switching
+    bodyEl.querySelectorAll('button[data-police-desk-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.getAttribute('data-police-desk-tab');
+        if (nextTab === this.policeDeskTab) return;
+        this.openPoliceHQCommandModal(nextTab, false);
+      });
+    });
+
+    // Wire Run for Mayor checkbox & campaign options (Tab 1)
+    document.getElementById('chk-police-run-mayor')?.addEventListener('change', (e) => {
+      if (window.cyberAudio) window.cyberAudio.playClick();
+      this.world.playerRunningForMayor = Boolean(e.target.checked);
+      this.openPoliceHQCommandModal('main', isOddYearPrompt);
+    });
+    bodyEl.querySelectorAll('input.police-campaign-chk').forEach(chk => {
+      chk.addEventListener('change', () => {
+        const res = this.world.togglePoliceCampaignOption(chk.getAttribute('data-pol-camp-id'), chk.checked);
+        if (res.ok) {
+          if (window.cyberAudio) window.cyberAudio.playClick();
+          this.updateStreetHUD();
+          this.openPoliceHQCommandModal('main', isOddYearPrompt);
+        } else {
+          chk.checked = !chk.checked;
+          if (window.cyberAudio) window.cyberAudio.playError();
+          alert(res.reason);
+        }
+      });
+    });
+
+    // Wire Monthly Influence Toggles (Mayor & Business Man Tabs)
+    bodyEl.querySelectorAll('input.police-inf-toggle').forEach(chk => {
+      chk.addEventListener('change', () => {
+        const key = chk.getAttribute('data-pi-key');
+        const res = this.world.setPoliceInfluenceToggle(key, chk.checked);
+        if (res.ok) {
+          if (window.cyberAudio) window.cyberAudio.playClick();
+          this.updateStreetHUD();
+          this.openPoliceHQCommandModal(activeTab, false);
+        } else {
+          chk.checked = !chk.checked;
+          if (window.cyberAudio) window.cyberAudio.playError();
+          alert(res.reason);
+        }
+      });
+    });
+
+    // Wire One-Shot Actions: Station Lobbies, Mayor Investigation/Plant, Business Investigation/Plant
+    const bindAction = (id, fn, tab) => {
+      document.getElementById(id)?.addEventListener('click', () => {
+        const res = fn();
+        if (res.ok) {
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          this.updateStreetHUD();
+          this.openPoliceHQCommandModal(tab, false);
+        } else {
+          if (window.cyberAudio) window.cyberAudio.playError();
+          alert(res.reason);
+        }
+      });
+    };
+    bindAction('btn-pi-lobby-cred', () => this.world.lobbyPoliceStation('credibility'), 'mayor');
+    bindAction('btn-pi-lobby-funds', () => this.world.lobbyPoliceStation('funds'), 'mayor');
+    bindAction('btn-pi-inv-mayor', () => this.world.investigateMayorFromHQ(), 'mayor');
+    bindAction('btn-pi-plant-mayor', () => this.world.plantEvidenceOnMayor(), 'mayor');
+    bindAction('btn-pi-inv-biz', () => this.world.investigateBusinessmanFromHQ(), 'businessman');
+    bindAction('btn-pi-plant-biz', () => this.world.plantEvidenceOnBusinessman(), 'businessman');
+    bindAction('btn-pi-oversight-defend', () => this.world.resolvePoliceOversightHearing('defend'), 'main');
+    bindAction('btn-pi-oversight-bribe', () => this.world.resolvePoliceOversightHearing('bribe'), 'main');
+    bindAction('btn-pi-oversight-accept', () => this.world.resolvePoliceOversightHearing('accept'), 'main');
+    bindAction('btn-pi-jour-briefing', () => this.world.policeMediaAction('crime_briefing'), 'journalist');
+    bindAction('btn-pi-jour-bury', () => this.world.policeMediaAction('bury_leaks'), 'journalist');
+
+    bodyEl.querySelectorAll('button.btn-pi-upgrade').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const res = this.world.buyPoliceUpgrade(btn.getAttribute('data-upg-id'), btn.getAttribute('data-upg-cur'));
+        if (res.ok) {
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          this.updateStreetHUD();
+          this.openPoliceHQCommandModal('main', false);
+        } else {
+          if (window.cyberAudio) window.cyberAudio.playError();
+          alert(res.reason);
+        }
+      });
+    });
+
+    modal.classList.remove('hidden');
+  }
+
+  // Opens the Journalist's <City Name> Newsroom HQ 4-Tab Command & Wild Card Influence Terminal
+  // Tabs: EDITION & PIVOTS | MAYOR (w/ 3x Media Mogul Select Mayor) | BUSINESS MAN | POLICE (w/ 3x Media Mogul Select Chief)
+  openNewsroomCommandModal(forcedTab = null) {
+    const modal = document.getElementById('newsroom-command-modal');
+    const badgeEl = document.getElementById('newsroom-command-badge');
+    const titleEl = document.getElementById('newsroom-command-title');
+    const subEl = document.getElementById('newsroom-command-subtitle');
+    const bodyEl = document.getElementById('newsroom-command-body');
+    if (!modal || !bodyEl) return;
+    if (window.cyberAudio) window.cyberAudio.playClick();
+
+    if (forcedTab && ['main', 'mayor', 'businessman', 'police'].includes(forcedTab)) {
+      this.newsroomTab = forcedTab;
+    } else if (!['main', 'mayor', 'businessman', 'police'].includes(this.newsroomTab)) {
+      this.newsroomTab = 'main';
+    }
+    const activeTab = this.newsroomTab;
+
+    this.world.recalculateTotals();
+    if (!this.world.journalistInfluence) this.world.journalistInfluence = this.world.createDefaultJournalistInfluence();
+    const ji = this.world.journalistInfluence;
+    const cfg = CONFIG.JOURNALIST || {};
+    const net = this.world.getJournalistNetworkDef();
+    const tiers = cfg.networkTiers || [];
+    const nextTier = tiers[this.world.journalistNetworkTier || 1] || null;
+
+    const jName = this.world.journalistName || 'Sloane';
+    const cityUpper = (this.world.cityName || 'METROVALE').toUpperCase();
+    const mayorName = this.world.mayorName || 'Charles';
+    const bmName = this.world.businessmanName || 'Vance';
+    const chiefName = this.world.policeChiefName || 'Mercer';
+    const trust = this.world.journalistTrust || 0;
+    const cash = this.world.journalistMoney || 0;
+    if (typeof this.world.ensureJournalistActiveStories === 'function') {
+      this.world.ensureJournalistActiveStories();
+    }
+    const readyStories = this.world.journalistReadyStories || [];
+    const activeStories = this.world.journalistActiveStories || [];
+    const maxReady = cfg.maxReadyStories ?? 10;
+
+    const pivotChiefReq = cfg.pivotChiefTrust ?? 10000;
+    const pivotBizReq = cfg.pivotBizCash ?? 500000;
+    const mogulTrustReq = cfg.mogulTrust ?? 30000;   // 3x pivotChiefReq
+    const mogulCashReq = cfg.mogulCash ?? 1500000;   // 3x pivotBizReq
+    const isMogul = this.world.isMediaMogulUnlocked();
+    const canPivotChief = trust >= pivotChiefReq;
+    const canPivotBiz = cash >= pivotBizReq;
+
+    if (badgeEl) badgeEl.textContent = `${cityUpper} NEWS // ${net.name.toUpperCase()}${isMogul ? ' • 👑 MEDIA MOGUL' : ''}`;
+    if (titleEl) titleEl.textContent = `${cityUpper} NEWS — EDITOR ${jName.toUpperCase()}`;
+    if (subEl) {
+      if (activeTab === 'main') {
+        subEl.style.display = 'none';
+        subEl.textContent = '';
+      } else {
+        subEl.style.display = '';
+        subEl.textContent = `CLEAN STORIES USE/EARN ★ TRUST • CORRUPT SPIN USES/EARNS $ CASH • MEDIA MOGUL AT 3× (30,000 ★ OR $1,500,000)`;
+      }
+    }
+
+    const visibleReady = readyStories.slice(0, 3);
+    const extraReadyCount = Math.max(0, readyStories.length - visibleReady.length);
+    const storiesHtml = visibleReady.length === 0
+      ? `<div style="font-size:11px;color:#94a3b8;padding:8px;background:rgba(10,20,38,0.7);border-radius:6px;">
+          No completed stories ready to publish yet. Check the <strong>2D Beat Maps</strong> ([1] City Hall, [2] Corporate, [3] Precinct &amp; Street) to investigate active clues:
+          ${activeStories.map(s => {
+            const lbl = this.world.getJournalistStageLabel ? this.world.getJournalistStageLabel(s.step || 1) : `Clue ${s.step || 1}`;
+            return `<strong>${s.icon} ${lbl} (${s.stepCollectedCount || 0}/${s.stepTargetCount || 1})</strong>`;
+          }).join(' • ')}.
+        </div>`
+      : visibleReady.map(st => {
+          const isCorruptTruth = st.targetTruth === 'corrupt';
+          const trustPay = Math.round((st.baseTrust || cfg.storyBaseTrust || 260) * net.trustMult);
+          const cashPay = Math.round((st.baseCash || cfg.storyBaseCash || 15000) * net.cashMult);
+          const truthBadge = isCorruptTruth
+            ? `<span style="color:#f43f5e;font-weight:800;">⚠ CORRUPTION FOUND</span>`
+            : `<span style="color:#4ade80;font-weight:800;">✓ CLEAN / MORAL</span>`;
+
+          // 2x2 Truth x Editorial Framing Matrix:
+          // - Moral/Favorable angle helps target AI -> Moral (+★) if truth is Moral, Corrupt (+$) if truth is Corrupt
+          // - Corruption/Exposé angle harms target AI -> Moral (+★) if truth is Corrupt, Corrupt (+$) if truth is Moral
+          const helpVerb = st.topic === 'crime' ? 'Calms Crime' : `Helps ${st.topic === 'mayor' ? 'Mayor' : 'Biz'}`;
+          const harmVerb = st.topic === 'crime' ? 'Raises Crime' : `Hurts ${st.topic === 'mayor' ? 'Mayor' : 'Biz'}`;
+
+          const moralAngleBtnClass = isCorruptTruth ? 'corrupt-purple' : 'primary';
+          const moralAngleBtnTxt = isCorruptTruth
+            ? `🟣 Moral Cover-Up (${helpVerb} • +$${cashPay.toLocaleString()})`
+            : `🟢 Moral Story (${helpVerb} • +${trustPay.toLocaleString()} ★)`;
+
+          const corruptAngleBtnClass = isCorruptTruth ? 'primary' : 'corrupt-purple';
+          const corruptAngleBtnTxt = isCorruptTruth
+            ? `🟢 Expose Corruption (${harmVerb} • +${trustPay.toLocaleString()} ★)`
+            : `🟣 Smear Story (${harmVerb} • +$${cashPay.toLocaleString()})`;
+
+          return `
+            <div style="padding:6px 8px;background:rgba(10,22,42,0.88);border:1px solid ${st.isExclusive ? '#fde047' : (st.color || 'rgba(56,189,248,0.4)')};border-radius:6px;margin-bottom:5px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:3px;">
+                <div style="font-size:11px;font-weight:800;color:${st.isExclusive ? '#fde047' : '#e0f2fe'};">${st.icon || '📰'} ${st.title} <span style="color:#94a3b8;font-weight:600;">(${st.beatLabel})</span></div>
+                <div style="font-size:10px;white-space:nowrap;">${truthBadge}</div>
+              </div>
+              <div style="font-size:9.5px;color:#cbd5e1;margin-bottom:5px;">${st.findingSummary}</div>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="cyber-btn small ${moralAngleBtnClass} btn-j-pub-story" data-story-id="${st.id}" data-pub-angle="moral" style="flex:1;font-size:10px;padding:4px 6px;">${moralAngleBtnTxt}</button>
+                <button type="button" class="cyber-btn small ${corruptAngleBtnClass} btn-j-pub-story" data-story-id="${st.id}" data-pub-angle="corrupt" style="flex:1;font-size:10px;padding:4px 6px;">${corruptAngleBtnTxt}</button>
+              </div>
+            </div>
+          `;
+        }).join('')
+        + (extraReadyCount > 0 ? `<div style="font-size:10px;color:#fde047;text-align:right;margin-top:2px;">+${extraReadyCount} more completed stor${extraReadyCount === 1 ? 'y' : 'ies'} waiting in queue</div>` : '');
+
+    const upgradeHtml = nextTier
+      ? `<div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;">
+          <div>
+            <div style="font-size:11.5px;font-weight:800;color:#7dd3fc;">📡 Upgrade Newsroom → Tier ${nextTier.tier}: ${nextTier.name} (${nextTier.trustMult}× Reach &amp; Payouts)</div>
+            <div style="font-size:9.5px;color:#94a3b8;">Buy cleanly with ★ Trust OR via Corrupt investors with $ Cash.</div>
+          </div>
+          <div style="display:flex;gap:6px;white-space:nowrap;">
+            <button type="button" id="btn-j-upg-trust" class="cyber-btn small primary ${trust < nextTier.credCost ? 'unaffordable' : ''}">${nextTier.credCost.toLocaleString()} ★</button>
+            <button type="button" id="btn-j-upg-cash" class="cyber-btn small corrupt-purple ${cash < nextTier.cashCost ? 'unaffordable' : ''}">$${(nextTier.cashCost / 1000).toFixed(0)}k</button>
+          </div>
+        </div>`
+      : `<div style="font-size:10.5px;color:#4ade80;font-weight:800;margin-top:6px;">✓ MAXIMUM NETWORK REACH: ${net.name} (3.0× Story Payouts)</div>`;
+
+    const mainTabHtml = `
+      <div style="background:rgba(15,28,54,0.92);border:1px solid rgba(56,189,248,0.4);border-radius:8px;padding:8px 11px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+          <strong style="font-size:11.5px;color:#7dd3fc;">📰 READY-TO-PUBLISH STORIES (${readyStories.length}/${maxReady})</strong>
+          <span style="font-size:10px;color:#94a3b8;">Honest Truth → ★ Trust • Spin / Cover-Up → $ Cash</span>
+        </div>
+        ${storiesHtml}
+        ${upgradeHtml}
+
+        <div style="margin-top:7px;padding-top:7px;border-top:1px solid rgba(56,189,248,0.25);">
+          <div class="election-happiness-cols" style="margin-bottom:6px;">
+            <div class="bm-inf-card" style="margin-bottom:0;border-color:${canPivotChief ? '#4ade80' : 'rgba(56,189,248,0.3)'};">
+              <div style="font-size:11.5px;font-weight:800;color:#4ade80;">🚓 Apply for Police Chief (${trust.toLocaleString()} / ${pivotChiefReq.toLocaleString()} ★)</div>
+              <div style="font-size:10px;color:#94a3b8;margin:4px 0;">Carries your full <strong>★ Trust</strong> directly into Police Chief as <strong>Credibility</strong>!</div>
+              <button type="button" id="btn-j-pivot-chief" class="cyber-btn small primary ${!canPivotChief ? 'unaffordable' : ''}" style="width:100%;" ${!canPivotChief ? 'disabled' : ''}>${canPivotChief ? 'BECOME POLICE CHIEF (CARRY ★)' : `LOCKED (${pivotChiefReq.toLocaleString()} ★)`}</button>
+            </div>
+            <div class="bm-inf-card" style="margin-bottom:0;border-color:${canPivotBiz ? '#a855f7' : 'rgba(168,85,247,0.35)'};">
+              <div style="font-size:11.5px;font-weight:800;color:#c084fc;">💼 Become Business Man ($${cash.toLocaleString()} / $${pivotBizReq.toLocaleString()})</div>
+              <div style="font-size:10px;color:#94a3b8;margin:4px 0;">Carries your full <strong>$ Cash</strong> war chest straight into Business Man!</div>
+              <button type="button" id="btn-j-pivot-biz" class="cyber-btn small corrupt-purple ${!canPivotBiz ? 'unaffordable' : ''}" style="width:100%;" ${!canPivotBiz ? 'disabled' : ''}>${canPivotBiz ? 'BECOME BUSINESS MAN (CARRY $)' : `LOCKED ($${(pivotBizReq/1000).toFixed(0)}k)`}</button>
+            </div>
+          </div>
+          <div style="padding:8px 10px;border-radius:6px;background:${isMogul ? 'rgba(40,30,10,0.9)' : 'rgba(15,23,42,0.7)'};border:1.5px solid ${isMogul ? '#fde047' : 'rgba(148,163,184,0.35)'};font-size:11px;color:${isMogul ? '#fef08a' : '#94a3b8'};">
+            <strong>👑 MEDIA MOGUL / PARAGON STATUS (3× THRESHOLD):</strong> ${isMogul
+              ? '<span style="color:#4ade80;font-weight:800;">UNLOCKED!</span> Open the <strong>MAYOR</strong> &amp; <strong>POLICE</strong> tabs below to hand-pick GOOD or CORRUPT leaders from the shadows!'
+              : `Reach <strong>${mogulTrustReq.toLocaleString()} ★ Trust</strong> (${Math.min(100, Math.round(trust / mogulTrustReq * 100))}%) OR <strong>$${mogulCashReq.toLocaleString()} Cash</strong> (${Math.min(100, Math.round(cash / mogulCashReq * 100))}%) to unlock <strong>Select Mayor</strong> &amp; <strong>Select Police Chief</strong> Kingmaker controls!`}
+          </div>
+        </div>
+      </div>
+    `;
+
+    const renderMogulBlock = (targetKind) => {
+      const isMayorTarget = targetKind === 'mayor';
+      const cd = isMayorTarget ? (ji.kingmakerMayorCooldownMonths || 0) : (ji.kingmakerChiefCooldownMonths || 0);
+      const tCost = isMayorTarget ? (cfg.kingmakerMayorTrustCost ?? 2500) : (cfg.kingmakerChiefTrustCost ?? 2000);
+      const cCost = isMayorTarget ? (cfg.kingmakerMayorCashCost ?? 100000) : (cfg.kingmakerChiefCashCost ?? 80000);
+      const disabledAll = !isMogul || cd > 0;
+      const title = isMayorTarget ? '👑 MEDIA MOGUL: SELECT NEXT MAYOR ALIGNMENT' : '👑 MEDIA MOGUL: SELECT POLICE CHIEF ALIGNMENT';
+      const sub = isMayorTarget
+        ? (isMogul
+            ? `Hand-pick whether a <strong>MORAL</strong> or <strong>CORRUPT</strong> Mayor takes City Hall at the next election. ${ji.kingmakerForcedMayorAlign ? `<strong style="color:#fde047;">LOCKED: ${ji.kingmakerForcedMayorAlign === 'corrupt' ? 'CORRUPT' : 'MORAL'}</strong>` : ''}`
+            : `LOCKED — Greyed out until Media Mogul threshold (3×): <strong>${mogulTrustReq.toLocaleString()} ★ Trust</strong> or <strong>$${mogulCashReq.toLocaleString()} Cash</strong>.`)
+        : (isMogul
+            ? `Use your media empire to force City Council to replace Chief ${chiefName} with a hand-picked <strong>MORAL</strong> or <strong>CORRUPT</strong> Police Chief!`
+            : `LOCKED — Greyed out until Media Mogul threshold (3×): <strong>${mogulTrustReq.toLocaleString()} ★ Trust</strong> or <strong>$${mogulCashReq.toLocaleString()} Cash</strong>.`);
+      const act = isMayorTarget ? 'kingmaker_select_mayor' : 'kingmaker_select_chief';
+      return `
+        <div style="margin-top:8px;padding:10px 12px;border-radius:7px;background:${isMogul ? 'rgba(36,28,12,0.92)' : 'rgba(15,23,42,0.55)'};border:1.5px solid ${isMogul ? '#fde047' : 'rgba(100,116,139,0.4)'};opacity:${isMogul ? '1' : '0.52'};">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <strong style="font-size:12px;color:${isMogul ? '#fde047' : '#94a3b8'};">${title}</strong>
+            <span style="font-size:10px;font-weight:800;color:${isMogul ? '#4ade80' : '#94a3b8'};">${isMogul ? (cd > 0 ? `COOLDOWN ${cd}m` : 'UNLOCKED ✓') : '🔒 30,000 ★ OR $1.5M'}</span>
+          </div>
+          <div style="font-size:10.5px;color:${isMogul ? '#fef08a' : '#94a3b8'};margin-bottom:8px;">${sub}</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            <button type="button" class="cyber-btn small primary btn-j-kingmaker ${disabledAll || trust < tCost ? 'unaffordable' : ''}" data-km-act="${act}" data-km-align="good" data-km-cur="trust" ${disabledAll ? 'disabled' : ''}>🟢 Select MORAL (${tCost.toLocaleString()} ★)</button>
+            <button type="button" class="cyber-btn small corrupt-purple btn-j-kingmaker ${disabledAll || cash < cCost ? 'unaffordable' : ''}" data-km-act="${act}" data-km-align="corrupt" data-km-cur="funds" ${disabledAll ? 'disabled' : ''}>🟣 Select CORRUPT ($${(cCost/1000).toFixed(0)}k)</button>
+            <button type="button" class="cyber-btn small primary btn-j-kingmaker ${disabledAll || cash < cCost ? 'unaffordable' : ''}" data-km-act="${act}" data-km-align="good" data-km-cur="funds" ${disabledAll ? 'disabled' : ''}>🟢 Select MORAL ($${(cCost/1000).toFixed(0)}k)</button>
+            <button type="button" class="cyber-btn small corrupt-purple btn-j-kingmaker ${disabledAll || trust < tCost ? 'unaffordable' : ''}" data-km-act="${act}" data-km-align="corrupt" data-km-cur="trust" ${disabledAll ? 'disabled' : ''}>🟣 Select CORRUPT (${tCost.toLocaleString()} ★)</button>
+          </div>
+        </div>
+      `;
+    };
+
+    const mCd = ji.mayorStoryCooldownMonths || 0;
+    const mayorTabHtml = `
+      <div class="election-happiness-cols" style="margin-bottom:4px;">
+        <div class="election-col-box happy">
+          <div class="election-col-header" style="color:#4ade80;"><span>🟢 MORAL JOURNALISM (★ TRUST)</span><span>${mCd > 0 ? `CD ${mCd}m` : 'READY'}</span></div>
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div><div style="font-size:12px;font-weight:700;color:#fff;">📰 Civic Spotlight on Mayor ${mayorName}</div><div style="font-size:10px;color:#94a3b8;">Favorable civic coverage supporting City Hall's standing and election prospects.</div></div>
+            <button type="button" class="cyber-btn small primary btn-j-act ${mCd > 0 || trust < 300 ? 'unaffordable' : ''}" data-j-act="mayor_spotlight" style="white-space:nowrap;">300 ★</button>
+          </div>
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;">
+            <div><div style="font-size:12px;font-weight:700;color:#fff;">🔍 City Hall Exposé on Mayor ${mayorName}</div><div style="font-size:10px;color:#94a3b8;">Investigative coverage damaging Mayor ${mayorName}'s approval and election odds.</div></div>
+            <button type="button" class="cyber-btn small primary btn-j-act ${mCd > 0 || trust < 450 ? 'unaffordable' : ''}" data-j-act="mayor_expose" style="white-space:nowrap;">450 ★</button>
+          </div>
+        </div>
+        <div class="election-col-box corrupt">
+          <div class="election-col-header" style="color:#c084fc;"><span>🟣 TABLOID / SPIN ($ CASH)</span><span>SLUSH PATH</span></div>
+          <label class="campaign-option-card" style="cursor:pointer;margin-bottom:7px;border-color:${ji.mayorPuffPact ? '#a855f7' : 'rgba(168,85,247,0.4)'};">
+            <div style="display:flex;align-items:center;gap:8px;flex:1;">
+              <input type="checkbox" class="j-pact-toggle" data-j-act="mayor_puff_toggle" ${ji.mayorPuffPact ? 'checked' : ''} style="width:16px;height:16px;accent-color:#a855f7;" />
+              <div><div style="font-size:12px;font-weight:700;color:#fff;">🟣 Paid Puff Campaign</div><div style="font-size:10px;color:#94a3b8;">Boosts City Hall coverage in exchange for monthly hush money.</div></div>
+            </div>
+            <div style="font-size:11px;font-weight:800;color:#4ade80;white-space:nowrap;">+$3,000/mo</div>
+          </label>
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;border-color:rgba(168,85,247,0.45);">
+            <div><div style="font-size:12px;font-weight:700;color:#fff;">🟣 Tabloid Hit Piece on Mayor ${mayorName}</div><div style="font-size:10px;color:#94a3b8;">Relentless smear stories hurting Mayor ${mayorName}'s election standing. Carries libel risk.</div></div>
+            <button type="button" class="cyber-btn small corrupt-purple btn-j-act ${mCd > 0 || cash < 18000 ? 'unaffordable' : ''}" data-j-act="mayor_hitpiece" style="white-space:nowrap;">$18,000</button>
+          </div>
+        </div>
+      </div>
+      ${renderMogulBlock('mayor')}
+    `;
+
+    const bCd = ji.bizStoryCooldownMonths || 0;
+    const bizTabHtml = `
+      <div class="election-happiness-cols" style="margin-bottom:4px;">
+        <div class="election-col-box happy">
+          <div class="election-col-header" style="color:#4ade80;"><span>🟢 MORAL JOURNALISM (★ TRUST)</span><span>${bCd > 0 ? `CD ${bCd}m` : 'READY'}</span></div>
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div><div style="font-size:12px;font-weight:700;color:#fff;">📰 Moral Business Feature</div><div style="font-size:10px;color:#94a3b8;">Highlights ${bmName}'s storefronts, driving local foot traffic and profits.</div></div>
+            <button type="button" class="cyber-btn small primary btn-j-act ${bCd > 0 || trust < 250 ? 'unaffordable' : ''}" data-j-act="biz_feature" style="white-space:nowrap;">250 ★</button>
+          </div>
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;">
+            <div><div style="font-size:12px;font-weight:700;color:#fff;">🔍 Consumer Watchdog Exposé</div><div style="font-size:10px;color:#94a3b8;">Triggers boycotts against ${bmName} and alerts Metrovale P.D. to Corrupt holdings.</div></div>
+            <button type="button" class="cyber-btn small primary btn-j-act ${bCd > 0 || trust < 400 ? 'unaffordable' : ''}" data-j-act="biz_watchdog" style="white-space:nowrap;">400 ★</button>
+          </div>
+        </div>
+        <div class="election-col-box corrupt">
+          <div class="election-col-header" style="color:#c084fc;"><span>🟣 TABLOID / SPIN ($ CASH)</span><span>SLUSH PATH</span></div>
+          <label class="campaign-option-card" style="cursor:pointer;margin-bottom:7px;border-color:${ji.bizGreenwashPact ? '#a855f7' : 'rgba(168,85,247,0.4)'};">
+            <div style="display:flex;align-items:center;gap:8px;flex:1;">
+              <input type="checkbox" class="j-pact-toggle" data-j-act="biz_greenwash_toggle" ${ji.bizGreenwashPact ? 'checked' : ''} style="width:16px;height:16px;accent-color:#a855f7;" />
+              <div><div style="font-size:12px;font-weight:700;color:#fff;">🟣 Greenwash / PR Spin Pact</div><div style="font-size:10px;color:#94a3b8;">Softens public pollution backlash from Corrupt factories and lifts corporate sales.</div></div>
+            </div>
+            <div style="font-size:11px;font-weight:800;color:#4ade80;white-space:nowrap;">+$3,500/mo</div>
+          </label>
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;border-color:rgba(168,85,247,0.45);">
+            <div><div style="font-size:12px;font-weight:700;color:#fff;">🟣 Short-Seller Smear on ${bmName}</div><div style="font-size:10px;color:#94a3b8;">Spreads market panic that hurts ${bmName}'s revenues—even Moral shops.</div></div>
+            <button type="button" class="cyber-btn small corrupt-purple btn-j-act ${bCd > 0 || cash < 15000 ? 'unaffordable' : ''}" data-j-act="biz_smear" style="white-space:nowrap;">$15,000</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const pCd = ji.policeStoryCooldownMonths || 0;
+    const policeTabHtml = `
+      <div class="election-happiness-cols" style="margin-bottom:4px;">
+        <div class="election-col-box happy">
+          <div class="election-col-header" style="color:#4ade80;"><span>🟢 MORAL JOURNALISM (★ TRUST)</span><span>${pCd > 0 ? `CD ${pCd}m` : 'READY'}</span></div>
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div><div style="font-size:12px;font-weight:700;color:#fff;">📰 Hero Precinct Profile</div><div style="font-size:10px;color:#94a3b8;">Builds citizen trust and community tip-lines, helping drive city crime down.</div></div>
+            <button type="button" class="cyber-btn small primary btn-j-act ${pCd > 0 || trust < 250 ? 'unaffordable' : ''}" data-j-act="police_profile" style="white-space:nowrap;">250 ★</button>
+          </div>
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;">
+            <div><div style="font-size:12px;font-weight:700;color:#fff;">🔍 Precinct Accountability Report</div><div style="font-size:10px;color:#94a3b8;">Questions precinct tactics, undermining Chief ${chiefName}'s standing and straining public order.</div></div>
+            <button type="button" class="cyber-btn small primary btn-j-act ${pCd > 0 || trust < 400 ? 'unaffordable' : ''}" data-j-act="police_accountability" style="white-space:nowrap;">400 ★</button>
+          </div>
+        </div>
+        <div class="election-col-box corrupt">
+          <div class="election-col-header" style="color:#c084fc;"><span>🟣 TABLOID / SPIN ($ CASH)</span><span>SLUSH PATH</span></div>
+          <label class="campaign-option-card" style="cursor:pointer;margin-bottom:7px;border-color:${ji.policeBuryPact ? '#a855f7' : 'rgba(168,85,247,0.4)'};">
+            <div style="display:flex;align-items:center;gap:8px;flex:1;">
+              <input type="checkbox" class="j-pact-toggle" data-j-act="police_bury_toggle" ${ji.policeBuryPact ? 'checked' : ''} style="width:16px;height:16px;accent-color:#a855f7;" />
+              <div><div style="font-size:12px;font-weight:700;color:#fff;">🟣 Bury Precinct Scandal Pact</div><div style="font-size:10px;color:#94a3b8;">Kill corrupt precinct stories for monthly hush money.</div></div>
+            </div>
+            <div style="font-size:11px;font-weight:800;color:#4ade80;white-space:nowrap;">+$2,500/mo</div>
+          </label>
+          <div class="bm-inf-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:0;border-color:rgba(168,85,247,0.45);">
+            <div><div style="font-size:12px;font-weight:700;color:#fff;">🟣 Crime Fearmongering Special</div><div style="font-size:10px;color:#94a3b8;">Draws huge sensational ad revenue while stoking street panic and unrest.</div></div>
+            <button type="button" class="cyber-btn small corrupt-purple btn-j-act ${pCd > 0 ? 'unaffordable' : ''}" data-j-act="police_fearmonger" style="white-space:nowrap;">+$18k</button>
+          </div>
+        </div>
+      </div>
+      ${renderMogulBlock('police')}
+    `;
+
+    const tabContent = activeTab === 'mayor' ? mayorTabHtml
+      : (activeTab === 'businessman' ? bizTabHtml
+      : (activeTab === 'police' ? policeTabHtml : mainTabHtml));
+
+    const mTrend = this.world.getJournalistImpactTrend ? this.world.getJournalistImpactTrend('mayor') : { label: '— STEADY', color: '#94a3b8' };
+    const bTrend = this.world.getJournalistImpactTrend ? this.world.getJournalistImpactTrend('businessman') : { label: '— STEADY', color: '#94a3b8' };
+    const cTrend = this.world.getJournalistImpactTrend ? this.world.getJournalistImpactTrend('crime') : { label: '— STEADY', color: '#94a3b8' };
+
+    bodyEl.innerHTML = `
+      <div style="background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.45);border-radius:8px;padding:8px 12px;margin-bottom:10px;">
+        <div class="insp-row">
+          <span>Public Trust (Uncapped) / Cash War Chest:</span>
+          <span><strong style="color:#38bdf8;font-size:14px;">★ ${trust.toLocaleString()}</strong> &nbsp;|&nbsp; <strong style="color:#4ade80;font-size:14px;">$${cash.toLocaleString()}</strong></span>
+        </div>
+        <div class="insp-row">
+          <span>Coverage Momentum (Direction Only):</span>
+          <span style="font-size:10.5px;">
+            🏛 Mayor <strong style="color:${mTrend.color};">${mTrend.label}</strong> &nbsp;•&nbsp;
+            💼 Biz <strong style="color:${bTrend.color};">${bTrend.label}</strong> &nbsp;•&nbsp;
+            🚓 Crime <strong style="color:${cTrend.color};">${cTrend.label}</strong>
+          </span>
+        </div>
+      </div>
+
+      ${tabContent}
+
+      <div class="tablet-influence-dock">
+        <div class="tablet-influence-tabs" style="justify-content:space-between;width:100%;">
+          <button type="button" class="cat-btn ${activeTab === 'main' ? 'active' : ''}" data-news-tab="main" style="--cat-color:#fde047;flex:1;justify-content:center;">
+            <span class="cat-icon">📰</span><span class="cat-label">EDITION &amp; PIVOTS</span>
+          </button>
+          <button type="button" class="cat-btn ${activeTab === 'mayor' ? 'active' : ''}" data-news-tab="mayor" style="--cat-color:#38bdf8;flex:1;justify-content:center;">
+            <span class="cat-icon">🏛</span><span class="cat-label">MAYOR</span>
+          </button>
+          <button type="button" class="cat-btn ${activeTab === 'businessman' ? 'active' : ''}" data-news-tab="businessman" style="--cat-color:#fbbf24;flex:1;justify-content:center;">
+            <span class="cat-icon">💼</span><span class="cat-label">BUSINESS MAN</span>
+          </button>
+          <button type="button" class="cat-btn ${activeTab === 'police' ? 'active' : ''}" data-news-tab="police" style="--cat-color:#a855f7;flex:1;justify-content:center;">
+            <span class="cat-icon">🚓</span><span class="cat-label">POLICE</span>
+          </button>
+        </div>
+      </div>
+    `;
+
+    bodyEl.querySelectorAll('button[data-news-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const next = btn.getAttribute('data-news-tab');
+        if (next === this.newsroomTab) return;
+        this.openNewsroomCommandModal(next);
+      });
+    });
+
+    const runAndRefresh = (fn, tab = activeTab) => {
+      const res = fn();
+      if (res.ok) {
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        this.updateStreetHUD();
+        this.openNewsroomCommandModal(tab);
+      } else {
+        if (window.cyberAudio) window.cyberAudio.playError();
+        alert(res.reason);
+      }
+    };
+    bodyEl.querySelectorAll('button.btn-j-pub-story').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sid = btn.getAttribute('data-story-id');
+        const angle = btn.getAttribute('data-pub-angle');
+        runAndRefresh(() => this.world.publishJournalistStory(sid, angle), 'main');
+      });
+    });
+    document.getElementById('btn-j-upg-trust')?.addEventListener('click', () => runAndRefresh(() => this.world.upgradeJournalistNetwork('trust'), 'main'));
+    document.getElementById('btn-j-upg-cash')?.addEventListener('click', () => runAndRefresh(() => this.world.upgradeJournalistNetwork('funds'), 'main'));
+
+    document.getElementById('btn-j-pivot-chief')?.addEventListener('click', () => {
+      const res = this.world.pivotJournalistToPoliceChief();
+      if (res.ok) {
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        modal.classList.add('hidden');
+        this.indoorLocation = null;
+        this.syncFromPoliceHQ();
+        if (this.onRoleChanged) this.onRoleChanged('police');
+        this.updateStreetHUD();
+      } else {
+        if (window.cyberAudio) window.cyberAudio.playError();
+        alert(res.reason);
+      }
+    });
+    document.getElementById('btn-j-pivot-biz')?.addEventListener('click', () => {
+      const res = this.world.pivotJournalistToBusinessman();
+      if (res.ok) {
+        if (window.cyberAudio) window.cyberAudio.playUpgrade();
+        modal.classList.add('hidden');
+        this.indoorLocation = null;
+        this.syncFromHomeResidence();
+        if (this.onRoleChanged) this.onRoleChanged('businessman');
+        this.updateStreetHUD();
+      } else {
+        if (window.cyberAudio) window.cyberAudio.playError();
+        alert(res.reason);
+      }
+    });
+
+    bodyEl.querySelectorAll('button.btn-j-act').forEach(btn => {
+      btn.addEventListener('click', () => runAndRefresh(() => this.world.runJournalistAction(btn.getAttribute('data-j-act')), activeTab));
+    });
+    bodyEl.querySelectorAll('input.j-pact-toggle').forEach(chk => {
+      chk.addEventListener('change', () => runAndRefresh(() => this.world.runJournalistAction(chk.getAttribute('data-j-act')), activeTab));
+    });
+    bodyEl.querySelectorAll('button.btn-j-kingmaker').forEach(btn => {
+      btn.addEventListener('click', () => runAndRefresh(() => this.world.runJournalistAction(btn.getAttribute('data-km-act'), {
+        desiredAlign: btn.getAttribute('data-km-align'),
+        currency: btn.getAttribute('data-km-cur')
+      }), activeTab));
+    });
+
+    modal.classList.remove('hidden');
+  }
+
+
   // Opens the live City News Feed Pop-up Modal (from Mayor's Desk Holo-Console or Business Man's Living Room TV)
   openNewsFeedModal() {
     const modal = document.getElementById('news-feed-modal');
@@ -2624,7 +4557,13 @@ class StreetExplorationView {
       subEl.textContent = `${this.world.year}.${String(this.world.month).padStart(2, '0')}.${String(this.world.day).padStart(2, '0')} // LIVE METROPOLITAN TELEMETRY & PRESS`;
     }
 
-    const cardsHtml = feed.headlines.map(h => {
+    const combinedHeadlines = [];
+    if (this.world.journalistInfluence?.lastHeadline) {
+      combinedHeadlines.push(this.world.journalistInfluence.lastHeadline);
+    }
+    combinedHeadlines.push(...(feed.headlines || []));
+
+    const cardsHtml = combinedHeadlines.map(h => {
       let borderCol = 'rgba(56, 189, 248, 0.38)';
       let bgCol = 'rgba(15, 23, 42, 0.88)';
       let tagCol = '#7dd3fc';
@@ -2656,12 +4595,70 @@ class StreetExplorationView {
     modal.classList.remove('hidden');
   }
 
+
   trigger90DegreeRotation(dir = 1, cornerSlot = null) {
     if (this.turning90 || this.crossingStreet) return;
+
+    const fwdVecs = [
+      { dx: 1, dy: 0 },
+      { dx: 0, dy: 1 },
+      { dx: -1, dy: 0 },
+      { dx: 0, dy: -1 }
+    ];
+
+    const currentSlotIdx = Math.round(this.mayorX / this.slotWidth);
+    const currentSlot = this.slots.find(s => s.slotIndex === currentSlotIdx) || null;
+    const facingHeading = (this.heading + (this.streetSide > 0 ? 3 : 1)) % 4;
+    const oppositeHeading = (facingHeading + 2) % 4;
+    const leftHeading = (this.heading + 3) % 4;
+    const rightHeading = (this.heading + 1) % 4;
+
+    const hasPerpRoadAt = (slot, headingIdx) => {
+      if (!slot || !this.world.isRoadSurface(slot.roadTile)) return false;
+      const v = fwdVecs[headingIdx];
+      const t1 = this.world.getTile(slot.roadGridX + v.dx, slot.roadGridY + v.dy);
+      if (this.world.isRoadSurface(t1)) return true;
+      if (t1?.building?.id === 'railway_station') {
+        const t2 = this.world.getTile(slot.roadGridX + v.dx * 2, slot.roadGridY + v.dy * 2);
+        return this.world.isRoadSurface(t2);
+      }
+      return false;
+    };
+
+    // Prefer an explicit clicked corner, else the nearest real cross street within reach, else check current tile (e.g., T-junction on opposite side)
+    let targetSlot = cornerSlot || this.getNearestCrossStreet(180) || currentSlot;
+    let chosenHeading = null;
+
+    const pickHeadingForSlot = (slot) => {
+      if (!slot) return null;
+      const hasFacing = hasPerpRoadAt(slot, facingHeading);
+      const hasOpposite = hasPerpRoadAt(slot, oppositeHeading);
+      const hasLeft = hasPerpRoadAt(slot, leftHeading);
+      const hasRight = hasPerpRoadAt(slot, rightHeading);
+      if (!hasFacing && !hasOpposite) return null;
+      if (cornerSlot && hasFacing) return facingHeading;
+      if (dir < 0) return hasLeft ? leftHeading : (hasRight ? rightHeading : (hasFacing ? facingHeading : oppositeHeading));
+      return hasRight ? rightHeading : (hasLeft ? leftHeading : (hasFacing ? facingHeading : oppositeHeading));
+    };
+
+    chosenHeading = pickHeadingForSlot(targetSlot);
+    if (chosenHeading === null && currentSlot && currentSlot !== targetSlot) {
+      targetSlot = currentSlot;
+      chosenHeading = pickHeadingForSlot(currentSlot);
+    }
+
+    // NEVER rotate off a road onto empty grass/buildings when no perpendicular road exists!
+    if (!targetSlot || chosenHeading === null) {
+      if (window.cyberAudio) window.cyberAudio.playError();
+      this.showStreetToast('🛣 No cross street here — walk to a 90° intersection to turn onto a cross street.', 'warn', 3000);
+      return;
+    }
+
     this.turning90 = true;
     this.turnProgress = 0;
     this.turnDir = dir;
-    this.pendingTurnTarget = cornerSlot;
+    this.pendingTurnTarget = targetSlot;
+    this.pendingTurnHeading = chosenHeading;
     if (window.cyberAudio) window.cyberAudio.playUpgrade();
   }
 
@@ -2729,8 +4726,8 @@ class StreetExplorationView {
     if (!this.active) return;
     this.time += dt;
 
-    // Indoor Location Mode ('mayor_office' or 'business_home' between City Map and Street View)
-    if (this.indoorLocation === 'mayor_office' || this.indoorLocation === 'business_home') {
+    // Indoor Location Mode ('mayor_office', 'business_home', 'police_hq', or 'news_hq')
+    if (this.indoorLocation === 'mayor_office' || this.indoorLocation === 'business_home' || this.indoorLocation === 'police_hq' || this.indoorLocation === 'news_hq') {
       let moveDir = 0;
       if (this.keys.left && this.keys.right) {
         moveDir = this.lastKeyPressed === 'L' ? -1 : 1;
@@ -2753,7 +4750,33 @@ class StreetExplorationView {
         this.walkCycle = 0;
       }
 
-      if (this.indoorLocation === 'business_home') {
+      if (this.indoorLocation === 'police_hq') {
+        if (this.indoorMayorX <= 0.18) {
+          this.mayorActivity = 'At Crime Map [Click Map or Press E for Crime Command Map]';
+        } else if (this.indoorMayorX > 0.18 && this.indoorMayorX <= 0.33) {
+          this.mayorActivity = 'At News TV [Click TV or Press E for News Feed]';
+        } else if (this.indoorMayorX > 0.33 && this.indoorMayorX <= 0.64) {
+          this.mayorActivity = "At Chief's Desk [Click or Press E for Command & Influence]";
+        } else if (this.indoorMayorX > 0.64 && this.indoorMayorX <= 0.87) {
+          this.mayorActivity = 'At Evidence Corkboard [Click or Press E for Case Files]';
+        } else if (this.indoorMayorX > 0.87) {
+          this.mayorActivity = 'At Precinct Exit Door [Click or Press E for Street View]';
+        } else {
+          this.mayorActivity = 'Inside Police HQ [Press E for Command Desk]';
+        }
+      } else if (this.indoorLocation === 'news_hq') {
+        if (this.indoorMayorX <= 0.18) {
+          this.mayorActivity = 'At City Pulse Map [Click or Press E for Pulse Map]';
+        } else if (this.indoorMayorX > 0.18 && this.indoorMayorX <= 0.33) {
+          this.mayorActivity = 'At On-Air Monitor [Click or Press E for News Feed]';
+        } else if (this.indoorMayorX > 0.33 && this.indoorMayorX <= 0.64) {
+          this.mayorActivity = 'At Editor Desk [Click or Press E for Newsroom Terminal]';
+        } else if (this.indoorMayorX > 0.87) {
+          this.mayorActivity = 'At Newsroom Exit Door [Click or Press E for Street View]';
+        } else {
+          this.mayorActivity = 'At Storyboard Wall [Click or Press E to Publish]';
+        }
+      } else if (this.indoorLocation === 'business_home') {
         if (this.indoorMayorX <= 0.16) {
           this.mayorActivity = 'At Left Door [Real Estate Map [E]]';
         } else if (this.indoorMayorX > 0.16 && this.indoorMayorX <= 0.34) {
@@ -2781,6 +4804,7 @@ class StreetExplorationView {
         }
       }
 
+      this.updateAIRoamingNPCs(dt);
       this.updateStreetHUD();
       return;
     }
@@ -2791,40 +4815,19 @@ class StreetExplorationView {
         this.turning90 = false;
         this.turnProgress = 0;
 
-        // Snap streetOrigin to the target intersection road tile (or the road tile currently under the Mayor)
-        const currentSlotIdx = Math.round(this.mayorX / this.slotWidth);
-        const fallbackSlot = this.slots.find(s => s.slotIndex === currentSlotIdx);
-        const targetSlot = this.pendingTurnTarget || this.getNearestCrossStreet(180) || fallbackSlot;
-        if (targetSlot) {
+        // Snap streetOrigin to the validated intersection road tile & heading
+        const targetSlot = this.pendingTurnTarget;
+        if (targetSlot && this.world.isRoadSurface(targetSlot.roadTile)) {
           this.streetOrigin = {
             x: targetSlot.roadGridX,
             y: targetSlot.roadGridY
           };
         }
-
-        // Turn onto the intersecting perpendicular street
-        const fwdVecs = [
-          { dx: 1, dy: 0 },
-          { dx: 0, dy: 1 },
-          { dx: -1, dy: 0 },
-          { dx: 0, dy: -1 }
-        ];
-        const facingHeading = (this.heading + (this.streetSide > 0 ? 3 : 1)) % 4;
-        const oppositeHeading = (facingHeading + 2) % 4;
-        const fVec = fwdVecs[facingHeading];
-        const oVec = fwdVecs[oppositeHeading];
-        const hasFacingRoad =
-          this.world.getTile(this.streetOrigin.x + fVec.dx, this.streetOrigin.y + fVec.dy)?.building?.category === 'roads';
-        const hasOppositeRoad =
-          this.world.getTile(this.streetOrigin.x + oVec.dx, this.streetOrigin.y + oVec.dy)?.building?.category === 'roads';
-
-        if (this.pendingTurnTarget && hasFacingRoad) {
-          this.heading = facingHeading;
-        } else if (this.turnDir < 0) {
-          this.heading = hasFacingRoad ? facingHeading : (hasOppositeRoad ? oppositeHeading : (this.heading + 3) % 4);
-        } else {
-          this.heading = hasFacingRoad ? facingHeading : (hasOppositeRoad ? oppositeHeading : (this.heading + 1) % 4);
+        if (typeof this.pendingTurnHeading === 'number') {
+          this.heading = this.pendingTurnHeading;
         }
+        this.pendingTurnTarget = null;
+        this.pendingTurnHeading = null;
 
         this.streetSide = 1;
         this.mayorX = 0;
@@ -2851,6 +4854,7 @@ class StreetExplorationView {
         this.updateMayorAnimation(dt, 0);
       }
       this.mayorActivity = 'Crossing Street at Crosswalk';
+      this.updateAIRoamingNPCs(dt);
       this.updateStreetHUD();
       return;
     }
@@ -2917,25 +4921,8 @@ class StreetExplorationView {
 
     const bounds = this.getActiveRenderBounds(this.canvas.width || 1280);
 
-    // Animate Computer AI Mayor NPC (Business Man mode) & AI Business Man NPC (Mayor mode)
-    const activeNpcs = [this.aiMayorNPC, this.aiBusinessmanNPC];
-    for (const npc of activeNpcs) {
-      if (!npc) continue;
-      npc.x += npc.dir * npc.speed * dt;
-      if (npc.x > maxBound - 80) {
-        npc.x = maxBound - 80;
-        npc.dir = -1;
-      } else if (npc.x < minBound + 80) {
-        npc.x = minBound + 80;
-        npc.dir = 1;
-      }
-      npc.animTimer = (npc.animTimer || 0) + dt;
-      const npcFrameDur = 1 / 18;
-      while (npc.animTimer >= npcFrameDur) {
-        npc.animTimer -= npcFrameDur;
-        npc.walkIndex = ((npc.walkIndex || 1) % 36) + 1;
-      }
-    }
+    // Advance independent 2D city-grid wandering for AI Mayor, Business Man, Police Chief & Journalist
+    this.updateAIRoamingNPCs(dt);
 
     // Each 4-frame step covers ~27.6px on screen (6.9px per frame), locking foot plant to sidewalk travel (~6.5-8 FPS)
     const stridePixelsPerFrame = 6.9;
@@ -3046,6 +5033,7 @@ class StreetExplorationView {
     const b = slot.building;
     if (!b) return 'EMPTY LOT';
     if (b.category !== 'zones') {
+      if (b.id === 'news_hq') return `${(this.world.cityName || 'METROVALE').toUpperCase()} NEWS`;
       return CONFIG.TOOLS[b.id]?.sideSign || CONFIG.TOOLS[b.id]?.name.toUpperCase() || 'BUILDING';
     }
     if (b.level === 0) return 'CONSTRUCTION SITE';
@@ -3133,9 +5121,11 @@ class StreetExplorationView {
 
     const isBM = this.world.playerRole === 'businessman';
     const isPolice = this.world.playerRole === 'police';
+    const isJournalist = this.world.playerRole === 'journalist';
     const mayorName = this.world.mayorName || 'Charles';
     const bmName = this.world.businessmanName || 'Vance';
     const chiefName = this.world.policeChiefName || 'Mercer';
+    const jourName = this.world.journalistName || 'Sloane';
     const sideLabel = this.getSidewalkCompassLabel(this.streetSide);
     const popIconEl = document.getElementById('street-stat-pop-icon');
 
@@ -3165,7 +5155,22 @@ class StreetExplorationView {
       if (mayorNameEl) mayorNameEl.textContent = `Chief ${chiefName}:`;
       if (btnHomeHq) btnHomeHq.classList.add('hidden');
       if (btnEnterHall) {
-        btnEnterHall.textContent = '🛡 CRIME MAP';
+        btnEnterHall.textContent = '🚓 PRECINCT HQ';
+        btnEnterHall.classList.toggle('hidden', Boolean(this.indoorLocation));
+      }
+      if (btnHammer) btnHammer.classList.add('hidden');
+    } else if (isJournalist) {
+      if (moneyEl) moneyEl.textContent = `$${(this.world.journalistMoney || 0).toLocaleString()}`;
+      if (popIconEl) popIconEl.textContent = '📰';
+      if (popEl) {
+        const readyN = (this.world.journalistReadyStories || []).length;
+        const mogulTag = this.world.isMediaMogulUnlocked() ? ' • 👑 MOGUL' : '';
+        popEl.textContent = `Trust ${(this.world.journalistTrust || 0).toLocaleString()} ★ • ${readyN} Ready${mogulTag}`;
+      }
+      if (mayorNameEl) mayorNameEl.textContent = `Reporter ${jourName}:`;
+      if (btnHomeHq) btnHomeHq.classList.add('hidden');
+      if (btnEnterHall) {
+        btnEnterHall.textContent = `📰 ${(this.world.cityName || 'CITY').toUpperCase()} NEWS HQ`;
         btnEnterHall.classList.toggle('hidden', Boolean(this.indoorLocation));
       }
       if (btnHammer) btnHammer.classList.add('hidden');
@@ -3187,10 +5192,17 @@ class StreetExplorationView {
     if (streetNameEl) {
       if (this.indoorLocation === 'mayor_office') {
         streetNameEl.textContent = `🏛 INDOORS // MAYOR'S OFFICE (CITY HALL HQ)`;
+      } else if (this.indoorLocation === 'police_hq') {
+        streetNameEl.textContent = `🚓 INDOORS // POLICE HEADQUARTERS (CHIEF ${(chiefName || 'MERCER').toUpperCase()})`;
+      } else if (this.indoorLocation === 'news_hq') {
+        streetNameEl.textContent = `📰 INDOORS // ${(this.world.cityName || 'METROVALE').toUpperCase()} NEWSROOM (EDITOR ${jourName.toUpperCase()})`;
       } else if (this.indoorLocation === 'business_home') {
         streetNameEl.textContent = `🏠 INDOORS // ${bmName.toUpperCase()}'S HOME (${this.getBusinessHomeTierLabel()})`;
       } else {
-        streetNameEl.textContent = `${this.headingNames[this.heading]} (${sideLabel}) // SQUARE ${this.world.formatSquare(this.streetOrigin.x, this.streetOrigin.y)}`;
+        const livePos = this.getMayorGridPos();
+        const liveX = Math.round(livePos?.roadX ?? this.streetOrigin.x);
+        const liveY = Math.round(livePos?.roadY ?? this.streetOrigin.y);
+        streetNameEl.textContent = `${this.headingNames[this.heading]} (${sideLabel}) // SQUARE ${this.world.formatSquare(liveX, liveY)}`;
       }
     }
   }
@@ -3247,6 +5259,14 @@ class StreetExplorationView {
       this.renderIndoorMayorOffice(ctx, W, H);
       return;
     }
+    if (this.indoorLocation === 'police_hq') {
+      this.renderIndoorPoliceHQ(ctx, W, H);
+      return;
+    }
+    if (this.indoorLocation === 'news_hq') {
+      this.renderIndoorNewsHQ(ctx, W, H);
+      return;
+    }
     if (this.indoorLocation === 'business_home') {
       this.renderIndoorBusinessHome(ctx, W, H);
       return;
@@ -3299,11 +5319,21 @@ class StreetExplorationView {
     this.drawPedestrians(ctx, groundY);
     if (this.world.playerRole === 'businessman') {
       this.drawAIMayorNPC(ctx, groundY);
+      this.drawAIPoliceNPC(ctx, groundY);
+      this.drawAIJournalistNPC(ctx, groundY);
     } else if (this.world.playerRole === 'mayor') {
       this.drawAIBusinessmanNPC(ctx, groundY);
+      this.drawAIPoliceNPC(ctx, groundY);
+      this.drawAIJournalistNPC(ctx, groundY);
     } else if (this.world.playerRole === 'police') {
       this.drawAIMayorNPC(ctx, groundY);
       this.drawAIBusinessmanNPC(ctx, groundY);
+      this.drawAIJournalistNPC(ctx, groundY);
+    } else if (this.world.playerRole === 'journalist') {
+      this.drawAIMayorNPC(ctx, groundY);
+      this.drawAIBusinessmanNPC(ctx, groundY);
+      this.drawAIPoliceNPC(ctx, groundY);
+      this.drawJournalistStreetScoopOverlays(ctx, groundY);
     }
     const crossingInFrontOfCurb = this.crossingStreet && this.crossProgress > 0.15 && this.crossProgress < 0.85;
     if (!crossingInFrontOfCurb) {
@@ -3539,6 +5569,295 @@ class StreetExplorationView {
     const mayorFootY = Math.round(H * 0.975);
     this.drawIndoorMayor(ctx, mayorPx, mayorFootY, H);
 
+    ctx.restore();
+  }
+
+  renderIndoorPoliceHQ(ctx, W, H) {
+    ctx.save();
+    ctx.fillStyle = '#061224';
+    ctx.fillRect(0, 0, W, H);
+
+    // 1. Draw Full-Screen Police HQ Interior PNG (Night or _day)
+    const hqKey = this.getTimeOfDaySpriteKey('indoor_police_hq');
+    const hqImg = window.SPRITES?.buildings?.[hqKey];
+    if (hqImg && hqImg.complete && hqImg.naturalWidth > 0) {
+      ctx.drawImage(hqImg, 0, 0, W, H);
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(this.time * 4);
+    const readyCases = (this.world.policePendingCases || []).filter(c => c.status === 'awaiting_chief').length;
+
+    // 2. Hotspot 1: Left Wall Crime Map ("CRIME MAP")
+    const mapNear = this.indoorMayorX <= 0.18;
+    const mapHover = this.indoorHoveredTarget === 'police_crime_map';
+    const mapActive = mapNear || mapHover;
+    const mapX = Math.round(W * 0.012);
+    const mapY = Math.round(H * 0.225);
+    const mapW = Math.round(W * 0.148);
+    const mapH = Math.round(H * 0.365);
+    ctx.save();
+    ctx.strokeStyle = mapActive ? '#38bdf8' : `rgba(56, 189, 248, ${0.22 + pulse * 0.18})`;
+    ctx.lineWidth = mapActive ? (mapHover ? 3 : 2) : 1.5;
+    if (mapActive) { ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = mapHover ? 18 : 10; ctx.fillStyle = 'rgba(56, 189, 248, 0.09)'; ctx.fillRect(mapX, mapY, mapW, mapH); }
+    ctx.strokeRect(mapX, mapY, mapW, mapH);
+    const mapLabel = mapActive ? '🗺 CLICK MAP OR [E]: CRIME MAP' : '🗺 Crime Map [Click]';
+    ctx.font = 'bold 11px "Segoe UI", sans-serif';
+    const mw = Math.max(138, Math.ceil(ctx.measureText(mapLabel).width) + 14);
+    const mxTag = Math.max(10, Math.round(mapX + mapW * 0.5 - mw * 0.5));
+    const myTag = mapY - 28;
+    ctx.fillStyle = mapActive ? 'rgba(8, 28, 56, 0.94)' : 'rgba(10, 22, 42, 0.84)';
+    ctx.strokeStyle = mapActive ? '#7dd3fc' : 'rgba(56, 189, 248, 0.6)';
+    ctx.fillRect(mxTag, myTag, mw, 22);
+    ctx.strokeRect(mxTag, myTag, mw, 22);
+    ctx.fillStyle = mapActive ? '#ffffff' : '#bae6fd';
+    ctx.textAlign = 'center';
+    ctx.fillText(mapLabel, mxTag + mw * 0.5, myTag + 15);
+    ctx.restore();
+
+    // 3. Hotspot 2: Left-Center Wall NEWS TV Monitor (City News Feed)
+    const newsNear = this.indoorMayorX > 0.18 && this.indoorMayorX <= 0.33;
+    const newsHover = this.indoorHoveredTarget === 'police_news';
+    const newsActive = newsNear || newsHover;
+    const nwX = Math.round(W * 0.178);
+    const nwY = Math.round(H * 0.280);
+    const nwW = Math.round(W * 0.105);
+    const nwH = Math.round(H * 0.145);
+    ctx.save();
+    ctx.strokeStyle = newsActive ? '#38bdf8' : `rgba(56, 189, 248, ${0.22 + pulse * 0.18})`;
+    ctx.lineWidth = newsActive ? 2.4 : 1.4;
+    ctx.strokeRect(nwX, nwY, nwW, nwH);
+    const nwLabel = newsActive ? '📰 CLICK OR [E]: NEWS FEED' : '📰 News TV';
+    ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
+    const ntw = Math.max(106, Math.ceil(ctx.measureText(nwLabel).width) + 14);
+    const ntx = Math.round(nwX + nwW * 0.5 - ntw * 0.5);
+    const nty = nwY - 26;
+    ctx.fillStyle = newsActive ? 'rgba(8, 28, 56, 0.94)' : 'rgba(10, 22, 42, 0.84)';
+    ctx.strokeStyle = newsActive ? '#7dd3fc' : 'rgba(56, 189, 248, 0.6)';
+    ctx.fillRect(ntx, nty, ntw, 21);
+    ctx.strokeRect(ntx, nty, ntw, 21);
+    ctx.fillStyle = newsActive ? '#ffffff' : '#bae6fd';
+    ctx.textAlign = 'center';
+    ctx.fillText(nwLabel, ntx + ntw * 0.5, nty + 14);
+    ctx.restore();
+
+    // 4. Hotspot 3: Center Oak-and-Steel Chief's Precinct Desk (4-Tab Command & Influence Window)
+    const deskNear = this.indoorMayorX > 0.33 && this.indoorMayorX <= 0.64;
+    const deskHover = this.indoorHoveredTarget === 'police_desk';
+    const deskActive = deskNear || deskHover;
+    const dkX = Math.round(W * 0.368);
+    const dkY = Math.round(H * 0.555);
+    const dkW = Math.round(W * 0.275);
+    const dkH = Math.round(H * 0.305);
+    ctx.save();
+    ctx.strokeStyle = deskActive ? '#38bdf8' : `rgba(56, 189, 248, ${0.22 + pulse * 0.18})`;
+    ctx.lineWidth = deskActive ? (deskHover ? 2.8 : 2.0) : 1.4;
+    if (deskActive) { ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = 14; ctx.fillStyle = 'rgba(56, 189, 248, 0.08)'; ctx.fillRect(dkX, dkY, dkW, dkH); }
+    ctx.strokeRect(dkX, dkY, dkW, dkH);
+    const dkLabel = deskActive ? '🚓 CLICK DESK OR [E]: CHIEF COMMAND & INFLUENCE' : '🚓 Chief Command Menu [Click Desk]';
+    ctx.font = 'bold 11px "Segoe UI", sans-serif';
+    const dtw = Math.max(185, Math.ceil(ctx.measureText(dkLabel).width) + 16);
+    const dtx = Math.round(dkX + dkW * 0.5 - dtw * 0.5);
+    const dty = dkY - 28;
+    ctx.fillStyle = deskActive ? 'rgba(8, 28, 56, 0.94)' : 'rgba(10, 22, 42, 0.84)';
+    ctx.strokeStyle = deskActive ? '#7dd3fc' : 'rgba(56, 189, 248, 0.6)';
+    ctx.fillRect(dtx, dty, dtw, 23);
+    ctx.strokeRect(dtx, dty, dtw, 23);
+    ctx.fillStyle = deskActive ? '#ffffff' : '#bae6fd';
+    ctx.textAlign = 'center';
+    ctx.fillText(dkLabel, dtx + dtw * 0.5, dty + 15.5);
+    ctx.restore();
+
+    // 5. Hotspot 4: Right-Center Red-String Evidence Board (4-Tab Investigation Case Files)
+    const detNear = this.indoorMayorX > 0.64 && this.indoorMayorX <= 0.87;
+    const detHover = this.indoorHoveredTarget === 'police_detective';
+    const detActive = detNear || detHover || readyCases > 0;
+    const detX = Math.round(W * 0.630);
+    const detY = Math.round(H * 0.370);
+    const detW = Math.round(W * 0.222);
+    const detH = Math.round(H * 0.275);
+    ctx.save();
+    if (detActive) {
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = detHover ? 2.5 : 1.8;
+      ctx.shadowColor = '#fde047';
+      ctx.shadowBlur = readyCases > 0 ? 18 : 12;
+      ctx.strokeRect(detX, detY, detW, detH);
+    }
+    const detLabel = readyCases > 0
+      ? `📋 ${readyCases} CASE REPORT${readyCases === 1 ? '' : 'S'} READY! [Click / E]`
+      : (detActive ? '🔍 CLICK BOARD OR [E]: CASE FILES' : '🔍 Evidence Board [Case Files]');
+    ctx.font = 'bold 11.5px "Segoe UI", sans-serif';
+    const dtw2 = Math.max(185, Math.ceil(ctx.measureText(detLabel).width) + 18);
+    const dtx2 = Math.min(W - dtw2 - 14, Math.max(14, Math.round(detX + detW * 0.5 - dtw2 * 0.5)));
+    const dty2 = detY - 30;
+    ctx.fillStyle = detActive ? 'rgba(30, 24, 10, 0.94)' : 'rgba(10, 22, 42, 0.86)';
+    ctx.strokeStyle = detActive ? '#fde047' : '#38bdf8';
+    ctx.fillRect(dtx2, dty2, dtw2, 24);
+    ctx.strokeRect(dtx2, dty2, dtw2, 24);
+    ctx.fillStyle = detActive ? '#fef08a' : '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(detLabel, dtx2 + dtw2 * 0.5, dty2 + 16);
+    ctx.restore();
+
+    // 6. Hotspot 5: Far Right Steel EXIT Door (Exit to Street View)
+    const doorNear = this.indoorMayorX > 0.87;
+    const doorHover = this.indoorHoveredTarget === 'police_exit_door';
+    const doorActive = doorNear || doorHover;
+    if (doorActive) {
+      const doorX = Math.round(W * 0.900);
+      const doorY = Math.round(H * 0.265);
+      const doorW = Math.round(W * 0.092);
+      const doorH = Math.round(H * 0.620);
+      ctx.save();
+      ctx.strokeStyle = '#4ade80';
+      ctx.lineWidth = 2.2;
+      ctx.shadowColor = '#4ade80';
+      ctx.shadowBlur = 14;
+      ctx.strokeRect(doorX, doorY, doorW, doorH);
+      const doorLabel = '🚶 EXIT TO STREET [Click / E]';
+      ctx.font = 'bold 11px "Segoe UI", sans-serif';
+      const dw = Math.ceil(ctx.measureText(doorLabel).width) + 16;
+      const dx = Math.min(W - dw - 10, doorX + doorW * 0.5 - dw * 0.5);
+      ctx.fillStyle = 'rgba(10, 28, 42, 0.94)';
+      ctx.fillRect(dx, doorY - 28, dw, 22);
+      ctx.strokeRect(dx, doorY - 28, dw, 22);
+      ctx.fillStyle = '#4ade80';
+      ctx.textAlign = 'center';
+      ctx.fillText(doorLabel, dx + dw * 0.5, doorY - 13);
+      ctx.restore();
+    }
+
+    // 7. Draw Police Chief Walking Across the Precinct Floor
+    const chiefPx = Math.round(this.indoorMayorX * W);
+    const chiefFootY = Math.round(H * 0.975);
+    this.drawIndoorMayor(ctx, chiefPx, chiefFootY, H);
+
+    ctx.restore();
+  }
+
+  renderIndoorNewsHQ(ctx, W, H) {
+    ctx.save();
+    ctx.fillStyle = '#061224';
+    ctx.fillRect(0, 0, W, H);
+
+    // 1. Draw Full-Screen Cyberpunk Broadcast Newsroom Interior PNG (Night or _day)
+    const hqKey = this.getTimeOfDaySpriteKey('indoor_news_hq');
+    const hqImg = window.SPRITES?.buildings?.[hqKey];
+    if (hqImg && hqImg.complete && hqImg.naturalWidth > 0) {
+      ctx.drawImage(hqImg, 0, 0, W, H);
+    }
+
+    const pulse = 0.5 + 0.5 * Math.sin(this.time * 4);
+    const leadsN = (this.world.journalistReadyStories || []).length;
+
+    // 2. Hotspot 1: Left Wall CITY PULSE Map
+    const mapActive = this.indoorMayorX <= 0.18 || this.indoorHoveredTarget === 'news_pulse_map';
+    const mapX = Math.round(W * 0.015), mapY = Math.round(H * 0.215), mapW = Math.round(W * 0.150), mapH = Math.round(H * 0.425);
+    ctx.save();
+    ctx.strokeStyle = mapActive ? '#38bdf8' : `rgba(56, 189, 248, ${0.24 + pulse * 0.2})`;
+    ctx.lineWidth = mapActive ? 2.5 : 1.5;
+    if (mapActive) { ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = 14; }
+    ctx.strokeRect(mapX, mapY, mapW, mapH);
+    const mLbl = mapActive ? '🗺 CLICK OR [E]: CITY PULSE MAP' : '🗺 City Pulse Map [Click]';
+    ctx.font = 'bold 11px "Segoe UI", sans-serif';
+    const mw = Math.max(140, Math.ceil(ctx.measureText(mLbl).width) + 14);
+    ctx.fillStyle = mapActive ? 'rgba(8, 28, 56, 0.94)' : 'rgba(10, 22, 42, 0.85)';
+    ctx.fillRect(mapX + 4, mapY - 28, mw, 22);
+    ctx.strokeRect(mapX + 4, mapY - 28, mw, 22);
+    ctx.fillStyle = mapActive ? '#ffffff' : '#bae6fd';
+    ctx.textAlign = 'center';
+    ctx.fillText(mLbl, mapX + 4 + mw * 0.5, mapY - 13);
+    ctx.restore();
+
+    // 3. Hotspot 2: Left-Center ON AIR Monitor (News Feed)
+    const monActive = (this.indoorMayorX > 0.18 && this.indoorMayorX <= 0.33) || this.indoorHoveredTarget === 'news_monitor';
+    const nwX = Math.round(W * 0.178), nwY = Math.round(H * 0.272), nwW = Math.round(W * 0.115), nwH = Math.round(H * 0.150);
+    ctx.save();
+    ctx.strokeStyle = monActive ? '#fde047' : `rgba(56, 189, 248, ${0.22 + pulse * 0.18})`;
+    ctx.lineWidth = monActive ? 2.4 : 1.4;
+    ctx.strokeRect(nwX, nwY, nwW, nwH);
+    const nLbl = monActive ? '📺 CLICK OR [E]: LIVE NEWS FEED' : '📺 On-Air Feed';
+    ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
+    const ntw = Math.max(110, Math.ceil(ctx.measureText(nLbl).width) + 14);
+    const ntx = Math.round(nwX + nwW * 0.5 - ntw * 0.5);
+    ctx.fillStyle = monActive ? 'rgba(30, 24, 10, 0.94)' : 'rgba(10, 22, 42, 0.85)';
+    ctx.fillRect(ntx, nwY - 26, ntw, 21);
+    ctx.strokeRect(ntx, nwY - 26, ntw, 21);
+    ctx.fillStyle = monActive ? '#fef08a' : '#bae6fd';
+    ctx.textAlign = 'center';
+    ctx.fillText(nLbl, ntx + ntw * 0.5, nwY - 12);
+    ctx.restore();
+
+    // 4. Hotspot 3: Center Editor-in-Chief Broadcast Desk (4-Tab Newsroom Command & Kingmaker Modal)
+    const dkActive = (this.indoorMayorX > 0.33 && this.indoorMayorX <= 0.64) || this.indoorHoveredTarget === 'news_desk';
+    const dkX = Math.round(W * 0.358), dkY = Math.round(H * 0.575), dkW = Math.round(W * 0.285), dkH = Math.round(H * 0.275);
+    ctx.save();
+    ctx.strokeStyle = dkActive ? '#38bdf8' : `rgba(56, 189, 248, ${0.24 + pulse * 0.18})`;
+    ctx.lineWidth = dkActive ? 2.6 : 1.4;
+    if (dkActive) { ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = 14; }
+    ctx.strokeRect(dkX, dkY, dkW, dkH);
+    const dLbl = dkActive ? '📰 CLICK DESK OR [E]: NEWSROOM COMMAND & INFLUENCE' : '📰 Editor Command Desk [Click]';
+    ctx.font = 'bold 11px "Segoe UI", sans-serif';
+    const dtw = Math.max(195, Math.ceil(ctx.measureText(dLbl).width) + 16);
+    const dtx = Math.round(dkX + dkW * 0.5 - dtw * 0.5);
+    ctx.fillStyle = dkActive ? 'rgba(8, 28, 56, 0.94)' : 'rgba(10, 22, 42, 0.85)';
+    ctx.fillRect(dtx, dkY - 28, dtw, 23);
+    ctx.strokeRect(dtx, dkY - 28, dtw, 23);
+    ctx.fillStyle = dkActive ? '#ffffff' : '#bae6fd';
+    ctx.textAlign = 'center';
+    ctx.fillText(dLbl, dtx + dtw * 0.5, dkY - 12.5);
+    ctx.restore();
+
+    // 5. Hotspot 4: Right-Center Storyboard & Press Notebook Wall
+    const bdActive = (this.indoorMayorX > 0.64 && this.indoorMayorX <= 0.87) || this.indoorHoveredTarget === 'news_board' || leadsN > 0;
+    const bdX = Math.round(W * 0.630), bdY = Math.round(H * 0.370), bdW = Math.round(W * 0.225), bdH = Math.round(H * 0.265);
+    ctx.save();
+    if (bdActive) {
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.2;
+      ctx.shadowColor = '#fde047';
+      ctx.shadowBlur = leadsN > 0 ? 16 : 10;
+      ctx.strokeRect(bdX, bdY, bdW, bdH);
+    }
+    const bLbl = leadsN > 0 ? `📰 ${leadsN} STOR${leadsN === 1 ? 'Y' : 'IES'} READY TO PUBLISH! [Click / E]` : '📰 Storyboard Wall [Publishing Queue]';
+    ctx.font = 'bold 11.5px "Segoe UI", sans-serif';
+    const btw = Math.max(190, Math.ceil(ctx.measureText(bLbl).width) + 18);
+    const btx = Math.min(W - btw - 14, Math.max(14, Math.round(bdX + bdW * 0.5 - btw * 0.5)));
+    ctx.fillStyle = bdActive ? 'rgba(30, 24, 10, 0.94)' : 'rgba(10, 22, 42, 0.86)';
+    ctx.strokeStyle = bdActive ? '#fde047' : '#38bdf8';
+    ctx.fillRect(btx, bdY - 30, btw, 24);
+    ctx.strokeRect(btx, bdY - 30, btw, 24);
+    ctx.fillStyle = bdActive ? '#fef08a' : '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(bLbl, btx + btw * 0.5, bdY - 14);
+    ctx.restore();
+
+    // 6. Hotspot 5: Far-Right Armored EXIT Door
+    if (this.indoorMayorX > 0.87 || this.indoorHoveredTarget === 'news_exit_door') {
+      const doorX = Math.round(W * 0.892), doorY = Math.round(H * 0.225), doorW = Math.round(W * 0.100), doorH = Math.round(H * 0.660);
+      ctx.save();
+      ctx.strokeStyle = '#4ade80';
+      ctx.lineWidth = 2.2;
+      ctx.shadowColor = '#4ade80';
+      ctx.shadowBlur = 14;
+      ctx.strokeRect(doorX, doorY, doorW, doorH);
+      const dExit = '🚶 EXIT TO STREET [Click / E]';
+      ctx.font = 'bold 11px "Segoe UI", sans-serif';
+      const dw = Math.ceil(ctx.measureText(dExit).width) + 16;
+      const dx = Math.min(W - dw - 10, doorX + doorW * 0.5 - dw * 0.5);
+      ctx.fillStyle = 'rgba(10, 28, 42, 0.94)';
+      ctx.fillRect(dx, doorY - 28, dw, 22);
+      ctx.strokeRect(dx, doorY - 28, dw, 22);
+      ctx.fillStyle = '#4ade80';
+      ctx.textAlign = 'center';
+      ctx.fillText(dExit, dx + dw * 0.5, doorY - 13);
+      ctx.restore();
+    }
+
+    // 7. Draw Journalist Walking Across Newsroom Floor
+    const jourPx = Math.round(this.indoorMayorX * W);
+    const jourFootY = Math.round(H * 0.975);
+    this.drawIndoorMayor(ctx, jourPx, jourFootY, H);
     ctx.restore();
   }
 
@@ -3878,22 +6197,29 @@ class StreetExplorationView {
       mCtx.fillRect(cwPx + cellW * 0.2, cwPy + cellH * 0.2, cellW * 0.6, cellH * 0.6);
     }
 
-    // 2.5 Draw AI Mayor & AI Business Man NPC dots on top-down minimap (both when playing as Police Chief!)
+    // 2.5 Draw AI Mayor, AI Business Man, AI Police Chief & AI Journalist NPC dots on top-down minimap
     const npcDots = [];
-    if (this.world.playerRole === 'businessman' || this.world.playerRole === 'police') {
+    if (this.world.playerRole !== 'mayor') {
       if (this.aiMayorNPC) npcDots.push({ npc: this.aiMayorNPC, corrupt: this.world.aiMayorAlignment === 'corrupt' });
     }
-    if (this.world.playerRole === 'mayor' || this.world.playerRole === 'police') {
+    if (this.world.playerRole !== 'businessman') {
       if (this.aiBusinessmanNPC) npcDots.push({ npc: this.aiBusinessmanNPC, corrupt: this.world.aiBusinessmanAlignment === 'corrupt' });
     }
+    if (this.world.playerRole !== 'police') {
+      if (this.aiPoliceNPC) npcDots.push({ npc: this.aiPoliceNPC, corrupt: this.world.aiPoliceAlignment === 'corrupt', isPolice: true });
+    }
+    if (this.world.playerRole !== 'journalist') {
+      if (this.aiJournalistNPC) npcDots.push({ npc: this.aiJournalistNPC, corrupt: this.world.aiJournalistAlignment === 'corrupt', isJournalist: true });
+    }
     for (const entry of npcDots) {
-      const npcSlotFloat = entry.npc.x / this.slotWidth;
-      const npcGX = this.streetOrigin.x + fwd.dx * npcSlotFloat;
-      const npcGY = this.streetOrigin.y + fwd.dy * npcSlotFloat;
+      if (!Number.isFinite(entry.npc.gx) || !Number.isFinite(entry.npc.gy)) continue;
+      const npcGX = entry.npc.gx;
+      const npcGY = entry.npc.gy;
       const npcPx = (npcGX + 0.5 - startX) * cellW;
       const npcPy = (npcGY + 0.5 - startY) * cellH;
+      if (npcPx < -6 || npcPx > W + 6 || npcPy < -6 || npcPy > H + 6) continue;
       mCtx.save();
-      mCtx.fillStyle = entry.corrupt ? '#a855f7' : '#facc15';
+      mCtx.fillStyle = entry.corrupt ? '#a855f7' : (entry.isPolice ? '#38bdf8' : (entry.isJournalist ? '#22d3ee' : '#facc15'));
       mCtx.strokeStyle = '#ffffff';
       mCtx.lineWidth = 1.2;
       mCtx.beginPath();
@@ -3901,6 +6227,33 @@ class StreetExplorationView {
       mCtx.fill();
       mCtx.stroke();
       mCtx.restore();
+    }
+
+    // 2.6 Draw Journalist Active Story Hotspot beacons on Street Top-Down Minimap
+    if (this.world.playerRole === 'journalist') {
+      const hsPulse = 0.5 + 0.5 * Math.sin(this.time * 5.2);
+      for (const st of (this.world.journalistActiveStories || [])) {
+        if (!st) continue;
+        const list = st.currentHotspots || (st.currentHotspot ? [st.currentHotspot] : []);
+        for (const hs of list) {
+          if (!hs) continue;
+          const hsPx = (hs.originX + 0.5 - startX) * cellW;
+          const hsPy = (hs.originY + 0.5 - startY) * cellH;
+          if (hsPx < -8 || hsPx > W + 8 || hsPy < -8 || hsPy > H + 8) continue;
+          const col = st.color || '#fde047';
+          mCtx.save();
+          mCtx.strokeStyle = col;
+          mCtx.fillStyle = col;
+          mCtx.lineWidth = 1.5;
+          mCtx.beginPath();
+          mCtx.arc(hsPx, hsPy, 4.0 + hsPulse * 2.0, 0, Math.PI * 2);
+          mCtx.stroke();
+          mCtx.beginPath();
+          mCtx.arc(hsPx, hsPy, 2.3, 0, Math.PI * 2);
+          mCtx.fill();
+          mCtx.restore();
+        }
+      }
     }
 
     // 3. Draw Mayor's Moving Blue Dot (matching the #38bdf8 glowing ring under his feet when standing still)
@@ -4238,7 +6591,7 @@ class StreetExplorationView {
 
     // Civic, Emergency, Education, Transit, Power, Eco & Special Project Sprites
     const directSpriteBuildings = [
-      'city_hall', 'fire', 'police', 'hospital',
+      'city_hall', 'news_hq', 'fire', 'police', 'hospital',
       'school', 'university',
       'bus_station', 'railway_station',
       'powerline_above', 'wind_plant', 'solar_plant', 'coal_plant', 'nuclear_plant',
@@ -4888,7 +7241,7 @@ class StreetExplorationView {
     ctx.fillStyle = '#38bdf8';
     ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(`GRID [${slot.roadGridX}, ${slot.roadGridY}] // 90°`, cx + 66, groundY - 111);
+    ctx.fillText(`SQUARE ${this.world.formatSquare(slot.roadGridX, slot.roadGridY)} // 90°`, cx + 66, groundY - 111);
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 11px "Segoe UI", sans-serif';
     ctx.fillText('TURN CORNER [Q / E / CLICK]', cx + 66, groundY - 95);
@@ -4896,14 +7249,14 @@ class StreetExplorationView {
   }
 
   drawAIMayorNPC(ctx, groundY) {
-    if (!this.aiMayorNPC) return;
+    if (!this.aiMayorNPC || !this.aiMayorNPC.onCurrentStreet) return;
     const bounds = this.getActiveRenderBounds(this.canvas.width || 1280);
     const npc = this.aiMayorNPC;
     if (npc.x < bounds.minX - 90 || npc.x > bounds.maxX + 90) return;
 
     const footY = groundY + 21;
     const idx = Math.max(1, Math.min(36, npc.walkIndex || 1));
-    const frameKey = npc.dir > 0 ? `${idx}R` : `L${idx}`;
+    const frameKey = npc.paused ? (npc.dir > 0 ? 'R' : 'L') : (npc.dir > 0 ? `${idx}R` : `L${idx}`);
     const frameImg = window.SPRITES?.mayor?.[frameKey] || window.SPRITES?.mayor?.['R'];
 
     ctx.save();
@@ -4926,7 +7279,7 @@ class StreetExplorationView {
       this.drawMayorSpriteNormalized(ctx, frameImg, frameKey, 1.0);
     }
 
-    const alignTag = this.world.aiMayorAlignment === 'corrupt' ? 'Corrupt' : 'Good';
+    const alignTag = this.world.aiMayorAlignment === 'corrupt' ? 'Corrupt' : 'Moral';
     const npcLabel = `AI Mayor ${this.world.mayorName || 'Charles'} (${alignTag}): Running the City`;
     ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
     const tw = Math.max(150, Math.ceil(ctx.measureText(npcLabel).width) + 14);
@@ -4942,14 +7295,14 @@ class StreetExplorationView {
   }
 
   drawAIBusinessmanNPC(ctx, groundY) {
-    if (!this.aiBusinessmanNPC) return;
+    if (!this.aiBusinessmanNPC || !this.aiBusinessmanNPC.onCurrentStreet) return;
     const bounds = this.getActiveRenderBounds(this.canvas.width || 1280);
     const npc = this.aiBusinessmanNPC;
     if (npc.x < bounds.minX - 90 || npc.x > bounds.maxX + 90) return;
 
     const footY = groundY + 21;
     const idx = Math.max(1, Math.min(36, npc.walkIndex || 1));
-    const frameKey = npc.dir > 0 ? `${idx}R` : `L${idx}`;
+    const frameKey = npc.paused ? (npc.dir > 0 ? 'R' : 'L') : (npc.dir > 0 ? `${idx}R` : `L${idx}`);
     const frameImg = window.SPRITES?.mayor?.[frameKey] || window.SPRITES?.mayor?.['R'];
 
     ctx.save();
@@ -4973,7 +7326,7 @@ class StreetExplorationView {
       this.drawMayorSpriteNormalized(ctx, frameImg, frameKey, 1.0);
     }
 
-    const alignTag = isCorrupt ? 'Corrupt' : 'Good';
+    const alignTag = isCorrupt ? 'Corrupt' : 'Moral';
     const actText = this.world.aiBusinessmanActivity || 'Scouting Properties';
     const npcLabel = `AI Executive ${this.world.businessmanName || 'Vance'} (${alignTag}): ${actText}`;
     ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
@@ -4987,6 +7340,165 @@ class StreetExplorationView {
     ctx.textAlign = 'center';
     ctx.fillText(npcLabel, 0, -124);
     ctx.restore();
+  }
+
+  drawAIPoliceNPC(ctx, groundY) {
+    if (!this.aiPoliceNPC || !this.aiPoliceNPC.onCurrentStreet) return;
+    const bounds = this.getActiveRenderBounds(this.canvas.width || 1280);
+    const npc = this.aiPoliceNPC;
+    if (npc.x < bounds.minX - 90 || npc.x > bounds.maxX + 90) return;
+
+    const footY = groundY + 21;
+    const idx = Math.max(1, Math.min(36, npc.walkIndex || 1));
+    const frameKey = npc.paused ? (npc.dir > 0 ? 'R' : 'L') : (npc.dir > 0 ? `${idx}R` : `L${idx}`);
+    const frameImg = window.SPRITES?.mayor?.[frameKey] || window.SPRITES?.mayor?.['R'];
+
+    ctx.save();
+    ctx.translate(npc.x, footY);
+
+    const isCorrupt = this.world.aiPoliceAlignment === 'corrupt';
+    const alignColor = isCorrupt ? '#a855f7' : '#38bdf8';
+    ctx.save();
+    ctx.strokeStyle = alignColor;
+    ctx.fillStyle = isCorrupt
+      ? 'rgba(168, 85, 247, 0.25)'
+      : 'rgba(56, 189, 248, 0.25)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 26, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    if (frameImg && frameImg.complete && frameImg.naturalWidth > 0) {
+      this.drawMayorSpriteNormalized(ctx, frameImg, frameKey, 1.0);
+    }
+
+    const alignTag = isCorrupt ? 'Corrupt' : 'Moral';
+    const actText = this.world.aiPoliceActivity || 'Dispatching Patrols';
+    const npcLabel = `🚓 AI Chief ${this.world.policeChiefName || 'Mercer'} (${alignTag}): ${actText}`;
+    ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
+    const tw = Math.max(175, Math.ceil(ctx.measureText(npcLabel).width) + 14);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = alignColor;
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(-tw * 0.5, -138, tw, 20);
+    ctx.strokeRect(-tw * 0.5, -138, tw, 20);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(npcLabel, 0, -124);
+    ctx.restore();
+  }
+
+  drawAIJournalistNPC(ctx, groundY) {
+    if (!this.aiJournalistNPC || !this.aiJournalistNPC.onCurrentStreet) return;
+    const bounds = this.getActiveRenderBounds(this.canvas.width || 1280);
+    const npc = this.aiJournalistNPC;
+    if (npc.x < bounds.minX - 90 || npc.x > bounds.maxX + 90) return;
+
+    const footY = groundY + 21;
+    const idx = Math.max(1, Math.min(36, npc.walkIndex || 1));
+    const frameKey = npc.paused ? (npc.dir > 0 ? 'R' : 'L') : (npc.dir > 0 ? `${idx}R` : `L${idx}`);
+    const frameImg = window.SPRITES?.mayor?.[frameKey] || window.SPRITES?.mayor?.['R'];
+
+    ctx.save();
+    ctx.translate(npc.x, footY);
+
+    const isCorrupt = this.world.aiJournalistAlignment === 'corrupt';
+    const alignColor = isCorrupt ? '#a855f7' : '#22d3ee';
+    ctx.save();
+    ctx.strokeStyle = alignColor;
+    ctx.fillStyle = isCorrupt ? 'rgba(168, 85, 247, 0.25)' : 'rgba(34, 211, 238, 0.25)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 26, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    if (frameImg && frameImg.complete && frameImg.naturalWidth > 0) {
+      this.drawMayorSpriteNormalized(ctx, frameImg, frameKey, 1.0);
+    }
+
+    const alignTag = isCorrupt ? 'Corrupt' : 'Moral';
+    const actText = this.world.aiJournalistActivity || 'Hunting Street Scoops';
+    const npcLabel = `📰 AI Reporter ${this.world.journalistName || 'Sloane'} (${alignTag}): ${actText}`;
+    ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
+    const tw = Math.max(180, Math.ceil(ctx.measureText(npcLabel).width) + 14);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = alignColor;
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(-tw * 0.5, -138, tw, 20);
+    ctx.strokeRect(-tw * 0.5, -138, tw, 20);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(npcLabel, 0, -124);
+    ctx.restore();
+  }
+
+  // Draws floating live 📸 SCOOP! markers over newsworthy buildings & 🎙 INTERVIEW [E] prompts over nearby AI NPCs
+  drawJournalistStreetScoopOverlays(ctx, groundY) {
+    if (this.world.playerRole !== 'journalist') return;
+    const pulse = 0.5 + 0.5 * Math.sin(this.time * 5);
+    const bounds = this.getActiveRenderBounds(this.canvas.width || 1280);
+
+    // 1. Live building Scoop markers along the street (aligned with getNearestJournalistScoopSlot!)
+    for (const slot of (this.slots || [])) {
+      if (!slot || slot.skipFacade || slot.isCrossStreet || !slot.building || !slot.tile) continue;
+      if (slot.building.id === 'news_hq') continue;
+      const anchorX = slot.facadeCenterX ?? slot.worldX;
+      if (anchorX < bounds.minX - 160 || anchorX > bounds.maxX + 160) continue;
+      const scoop = this.world.evaluateTileScoop(slot.tile);
+      if (!scoop) continue;
+      const span = slot.spanSlots || 1;
+      const reach = span > 1 ? Math.max(135, 120 + span * 45) : 135;
+      const isNear = Math.abs(anchorX - this.mayorX) < reach;
+      const badgeTxt = isNear ? `${scoop.badge} — PRESS [E] / CLICK!` : scoop.badge;
+      const beatCol = scoop.color || '#38bdf8';
+      ctx.save();
+      ctx.font = 'bold 11px "Segoe UI", sans-serif';
+      const bw = Math.max(128, Math.ceil(ctx.measureText(badgeTxt).width) + 18);
+      const bx = anchorX - bw * 0.5;
+      const by = groundY - 190 - Math.sin(this.time * 4 + anchorX * 0.01) * 5;
+      ctx.fillStyle = isNear ? 'rgba(30, 24, 10, 0.96)' : 'rgba(10, 24, 46, 0.90)';
+      ctx.strokeStyle = isNear ? '#fde047' : beatCol;
+      ctx.lineWidth = isNear ? 2.4 : 1.7;
+      ctx.fillRect(bx, by, bw, 22);
+      ctx.strokeRect(bx, by, bw, 22);
+      ctx.fillStyle = isNear ? '#fef08a' : '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.fillText(badgeTxt, anchorX, by + 15);
+      ctx.restore();
+    }
+
+    // 2. Nearby AI NPC Street Interview prompt (once per year per AI leader!)
+    const lastYears = this.world.journalistInfluence?.lastInterviewYear || {};
+    const npcs = [
+      { role: 'mayor', label: 'MAYOR', npc: this.aiMayorNPC },
+      { role: 'businessman', label: 'EXECUTIVE', npc: this.aiBusinessmanNPC },
+      { role: 'police', label: 'POLICE CHIEF', npc: this.aiPoliceNPC }
+    ];
+    for (const item of npcs) {
+      if (!item.npc || !item.npc.onCurrentStreet || Math.abs(item.npc.x - this.mayorX) >= 140) continue;
+      const alreadyDone = lastYears[item.role] === this.world.year;
+      const txt = alreadyDone
+        ? `🎙 INTERVIEWED (${this.world.year}) — NEXT: ${this.world.year + 1}`
+        : `🎙 INTERVIEW ${item.label} [PRESS E / CLICK]`;
+      ctx.save();
+      ctx.font = 'bold 11.5px "Segoe UI", sans-serif';
+      const bw = Math.ceil(ctx.measureText(txt).width) + 18;
+      const bx = item.npc.x - bw * 0.5;
+      const by = groundY - 166;
+      ctx.fillStyle = alreadyDone ? 'rgba(15, 23, 42, 0.92)' : 'rgba(36, 26, 8, 0.96)';
+      ctx.strokeStyle = alreadyDone ? 'rgba(148, 163, 184, 0.65)' : '#fde047';
+      ctx.lineWidth = alreadyDone ? 1.5 : 2;
+      ctx.fillRect(bx, by, bw, 24);
+      ctx.strokeRect(bx, by, bw, 24);
+      ctx.fillStyle = alreadyDone ? '#94a3b8' : '#fef08a';
+      ctx.textAlign = 'center';
+      ctx.fillText(txt, item.npc.x, by + 16);
+      ctx.restore();
+    }
   }
 
   drawMayorSpriteNormalized(ctx, frameImg, frameKey, baseScale = 1.0) {
@@ -5043,11 +7555,14 @@ class StreetExplorationView {
     // Status tag beside Player's feet
     const isBM = this.world.playerRole === 'businessman';
     const isPolice = this.world.playerRole === 'police';
+    const isJournalist = this.world.playerRole === 'journalist';
     const rolePrefix = isBM
       ? `Executive ${this.world.businessmanName || 'Vance'}`
       : isPolice
         ? `Chief ${this.world.policeChiefName || 'Mercer'}`
-        : `Mayor ${this.world.mayorName || 'Charles'}`;
+        : isJournalist
+          ? `Reporter ${this.world.journalistName || 'Sloane'}`
+          : `Mayor ${this.world.mayorName || 'Charles'}`;
     const mayorLabel = `${rolePrefix}: ${this.mayorActivity.replace('Outside ', '')}`;
     ctx.font = '11px "Segoe UI", sans-serif';
     const tagW = Math.max(145, Math.ceil(ctx.measureText(mayorLabel).width) + 14);

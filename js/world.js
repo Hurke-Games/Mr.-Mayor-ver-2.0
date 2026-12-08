@@ -8,8 +8,14 @@ class CityWorld {
     this.businessmanName = 'Vance';
     this.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 30000;
     this.policeChiefName = 'Mercer';
-    this.policeMoney = CONFIG.POLICE_CHIEF?.startingFunds ?? 5000;       // Currency 1: Personal / Slush Funds ($)
-    this.policeCredibility = CONFIG.POLICE_CHIEF?.startingCredibility ?? 50; // Currency 2: Credibility Score (★)
+    this.policeMoney = CONFIG.POLICE_CHIEF?.startingFunds ?? 5000;          // Currency 1: Personal Funds ($)
+    this.policeCredibility = CONFIG.POLICE_CHIEF?.startingCredibility ?? 100; // Currency 2: Uncapped Credibility (★)
+    this.policeMoralScore = 10;       // >= 0 => 'good' (Moral Chief), < 0 => 'corrupt' (Corrupt Chief)
+    this.policeInfluence = this.createDefaultPoliceInfluence();
+    this.policeActiveCampaignOptions = {};
+    this.policePaidThisMonth = {};
+    this.policeCampaignMonthsActive = {};
+    this.pendingOddYearPolicePrompt = false;
     this.policeAssignments = [];      // Patrol beat loops & Detective investigation posts
     this.policeSuppressionZones = []; // [{ id, x, y, radius: 10, reductionPct: 0.20, daysRemaining: 720, label }]
     this.policeCrimeHeatZones = [];   // [{ id, x, y, radius: 6, delta: 8..10, daysRemaining, label }]
@@ -24,7 +30,28 @@ class CityWorld {
     this.aiBusinessmanAlignment = Math.random() < 0.5 ? 'good' : 'corrupt'; // 'good' or 'corrupt'
     this.aiBusinessmanStance = 'neutral'; // 'ally' | 'hedger' | 'rival' | 'neutral'
     this.aiBusinessmanActivity = 'Scouting Properties';
+    this.aiPoliceAlignment = Math.random() < 0.5 ? 'good' : 'corrupt'; // 'good' or 'corrupt'
+    this.aiPoliceStance = 'watchdog'; // 'ally' | 'watchdog' | 'hostile'
+    this.aiPoliceActivity = 'Dispatching Patrols';
+    this.aiPoliceRunningForMayor = false;
+    this.policeUpgrades = { interceptorCruisers: false, forensicsLab: false, dispatchGrid: false };
+    // Wild Card Journalist State
+    this.journalistName = 'Sloane';
+    this.journalistMoney = CONFIG.JOURNALIST?.startingFunds ?? 2500;
+    this.journalistTrust = CONFIG.JOURNALIST?.startingTrust ?? 100;
+    this.journalistMoralScore = 10;
+    this.journalistNetworkTier = 1;
+    this.journalistLeads = [];
+    this.journalistActiveStories = [];
+    this.journalistReadyStories = [];
+    this.journalistPublishedStories = [];
+    this.journalistLastEditionDay = -999;
+    this.journalistInfluence = this.createDefaultJournalistInfluence();
+    this.aiJournalistAlignment = Math.random() < 0.5 ? 'good' : 'corrupt';
+    this.aiJournalistActivity = 'Hunting Street Scoops';
     this.hasPlayedBusinessmanBefore = false;
+    this.hasPlayedPoliceBefore = false;
+    this.hasPlayedJournalistBefore = false;
     this.previousPlayerBusinessState = null;
     this.businessSubsidy = 0; // 0% to 50% merged Commercial & Industrial Business Subsidy
     this.homeResidence = { x: 19, y: 25 };
@@ -187,6 +214,11 @@ class CityWorld {
       leakScandalMonths: 0,
       policeSlowdown: false,
       policeSlowdownPaid: false,
+      // Police Chief Cross-Role Interactions & Corrupt Failure Penalty
+      policeProtectionPact: false,
+      policeProtectionPaid: false,
+      policeGoodwill: 0,
+      corruptFailureLossMonths: 0,
       // Tracking
       totalInfluenceSpent: 0
     };
@@ -210,6 +242,72 @@ class CityWorld {
       totalCommunitySpent: 0,
       corruptFinesIssued: 0,
       totalFinesLevied: 0
+    };
+  }
+
+  createDefaultPoliceInfluence() {
+    return {
+      // Mayor Tab toggles & state
+      endorseMayor: false,
+      endorseMayorPaid: false,
+      endorseMayorMonths: 0,
+      buryCityHallTips: false,
+      mayorBadPressMonths: 0,
+      mayorBadPressPlanted: false,
+      mayorIneligibleNextElection: false,
+      mayorImpeachments: 0,
+      mayorActionCooldownMonths: 0,
+      mayorNoConfidenceCooldownMonths: 0,
+      pendingStationLobby: false,
+      aiPendingStationLobbyRequest: false,
+      stationLobbiesWon: 0,
+      lobbyFailStreak: 0,
+      // Business Man Tab toggles & state
+      commercialEscorts: false,
+      commercialEscortsPaid: false,
+      protectionPact: false,
+      bizProfitPenaltyMonths: 0,
+      bizPenaltyPlanted: false,
+      bizActionCooldownMonths: 0,
+      bizFinesLevied: 0,
+      bizShutdownsCount: 0,
+      // Oversight, Accountability & Corruption Crime Surge
+      corruptionCrimeSurgeMonths: 0,
+      consecutiveFailCrimeMonths: 0,
+      oversightHearingPending: false,
+      oversightPenaltyMonths: 0,
+      // Latest Breaking Headline for News Feed
+      lastHeadline: null
+    };
+  }
+
+  createDefaultJournalistInfluence() {
+    return {
+      // Active Modifier Timers (6 months)
+      mayorHelpVoteMonths: 0,
+      mayorHurtVoteMonths: 0,
+      mayorPuffPact: false,
+      bizHelpProfitMonths: 0,
+      bizHurtProfitMonths: 0,
+      bizGreenwashPact: false,
+      policeHelpCrimeMonths: 0,
+      policeHurtCrimeMonths: 0,
+      policeBuryPact: false,
+      // Shadow Media Mogul Kingmaker State (Unlocked at 3x: 30,000 ★ Trust OR $1,500,000 Cash)
+      kingmakerForcedMayorAlign: null, // 'good' | 'corrupt' | null
+      kingmakerMayorCooldownMonths: 0,
+      kingmakerChiefCooldownMonths: 0,
+      // Cooldowns & Tracking
+      mayorStoryCooldownMonths: 0,
+      bizStoryCooldownMonths: 0,
+      policeStoryCooldownMonths: 0,
+      lastInterviewYear: { mayor: -1, businessman: -1, police: -1 },
+      // Non-compounding base percentage mods (±0.03 per published story, capped ±0.30, annually cut to 0/±0.03/±0.06/±0.09)
+      stackedMayorVoteMod: 0,
+      stackedBizNetIncomeMod: 0,
+      stackedCrimeMod: 0,
+      editionsPublished: 0,
+      lastHeadline: null
     };
   }
 
@@ -389,9 +487,11 @@ class CityWorld {
     }
     // Place 2x2 City Hall at (cx - 1, cy - 2) -> x=21..22, y=22..23,
     // 2x2 Police Station right between City Hall & Windmill at (cx - 3, cy - 2) -> x=19..20, y=22..23,
+    // 2x2 <City Name> News Broadcast HQ directly east of City Hall at (cx + 1, cy - 2) -> x=23..24, y=22..23,
     // and Wind Turbine at (cx - 4, cy - 1) -> x=18, y=23
     this.placeTool(cx - 1, cy - 2, 'city_hall', true);
     this.placeTool(cx - 3, cy - 2, 'police', true);
+    this.placeTool(cx + 1, cy - 2, 'news_hq', true);
     this.placeTool(cx - 4, cy - 1, 'wind_plant', true);
 
     // Place Water Pumping Station at (x29,y28) -> internal grid (gx = 28, gy = 28)
@@ -538,11 +638,13 @@ class CityWorld {
   resetPoliceChiefState() {
     const cfg = CONFIG.POLICE_CHIEF || {};
     this.policeMoney = cfg.startingFunds ?? 5000;
-    this.policeCredibility = cfg.startingCredibility ?? 50;
-    this.policeAssignments = [];
-    this.policeSuppressionZones = [];
-    this.policePendingCases = [];
-    this.policeIntelLog = [];
+    this.policeCredibility = cfg.startingCredibility ?? 100;
+    this.policeMoralScore = 10;
+    this.policeInfluence = this.createDefaultPoliceInfluence();
+    this.policeActiveCampaignOptions = {};
+    this.policePaidThisMonth = {};
+    this.policeCampaignMonthsActive = {};
+    this.pendingOddYearPolicePrompt = false;
     this.policeAssignments = [];
     this.policeSuppressionZones = [];
     this.policeCrimeHeatZones = [];
@@ -553,6 +655,931 @@ class CityWorld {
     this.policeNextId = 1;
     this.policeOverlayRefreshAccum = 0;
     this.policeNeedsOverlayRefresh = false;
+  }
+
+  getPoliceAlignment() {
+    if (this.playerRole !== 'police') {
+      return this.aiPoliceAlignment === 'corrupt' ? 'corrupt' : 'good';
+    }
+    return (this.policeMoralScore ?? 10) < 0 ? 'corrupt' : 'good';
+  }
+
+  getActiveMayorAlignment() {
+    if (this.playerRole === 'mayor') {
+      if (this.mayorStanding === 'corrupt') return 'corrupt';
+      const mc = this.mayorCommunity || {};
+      if (mc.backroomDeal || mc.permitFreeze || mc.antiBusinessFakeNews) return 'corrupt';
+      return 'good';
+    }
+    return this.aiMayorAlignment === 'corrupt' ? 'corrupt' : 'good';
+  }
+
+  getPoliceLobbyStationChance() {
+    const cfg = CONFIG.POLICE_INFLUENCE || {};
+    const lCfg = cfg.lobbyStationCred || { baseChance: 0.10, sameAlignMult: 3 };
+    const sameAlign = this.getPoliceAlignment() === this.getActiveMayorAlignment();
+    const base = sameAlign ? (lCfg.baseChance * lCfg.sameAlignMult) : lCfg.baseChance;
+    const pi = this.policeInfluence || {};
+    const momentum = (pi.lobbyFailStreak || 0) * (cfg.lobbyFailMomentum ?? 0.05);
+    const endorseBonus = (pi.endorseMayor && pi.endorseMayorPaid) ? (cfg.endorseMayor?.lobbyBonus ?? 0.10) : 0;
+    return Math.min(0.95, base + momentum + endorseBonus);
+  }
+
+  triggerCorruptionCrimeSurge(reasonText = 'Unconfirmed reports of corruption emboldened street gangs') {
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    const months = CONFIG.POLICE_CHIEF?.corruptionCrimeSurgeMonths ?? 6;
+    this.policeInfluence.corruptionCrimeSurgeMonths = Math.max(this.policeInfluence.corruptionCrimeSurgeMonths || 0, months);
+    this.addAlert(
+      `🚨 CORRUPTION CRIME SURGE: ${reasonText}!`,
+      'danger'
+    );
+  }
+
+  triggerBusinessmanCorruptFailureLoss(reasonText = 'Exposed corrupt business practices triggered client boycotts') {
+    if (!this.bmInfluence) this.bmInfluence = this.createDefaultBMInfluence();
+    const months = CONFIG.POLICE_CHIEF?.bmCorruptFailureLossMonths ?? 6;
+    this.bmInfluence.corruptFailureLossMonths = Math.max(this.bmInfluence.corruptFailureLossMonths || 0, months);
+    this.addAlert(
+      `💼 PUBLIC BACKLASH: ${reasonText}, hurting business revenues!`,
+      'warn'
+    );
+  }
+
+  buyPoliceUpgrade(upgradeId, currencyType = 'credibility') {
+    const def = CONFIG.POLICE_UPGRADES?.[upgradeId];
+    if (!def) return { ok: false, reason: 'Unknown precinct upgrade.' };
+    if (!this.policeUpgrades) this.policeUpgrades = { interceptorCruisers: false, forensicsLab: false, dispatchGrid: false };
+    if (this.policeUpgrades[upgradeId]) return { ok: false, reason: 'Already installed.' };
+    if (currencyType === 'credibility') {
+      if ((this.policeCredibility || 0) < def.credCost) {
+        return { ok: false, reason: `Insufficient Credibility (${def.credCost.toLocaleString()} ★ required).` };
+      }
+      this.policeCredibility -= def.credCost;
+      this.policeMoralScore = (this.policeMoralScore ?? 10) + 12;
+    } else {
+      if ((this.policeMoney || 0) < def.cashCost) {
+        return { ok: false, reason: `Insufficient Personal Funds ($${def.cashCost.toLocaleString()} required).` };
+      }
+      this.policeMoney -= def.cashCost;
+      this.policeMoralScore = (this.policeMoralScore ?? 10) - 12;
+    }
+    this.policeUpgrades[upgradeId] = true;
+    this.addAlert(`🚓 PRECINCT UPGRADE INSTALLED: ${def.name} — ${def.desc}`, 'combo');
+    this.recalculateAll();
+    return { ok: true, upgradeId };
+  }
+
+  resolvePoliceOversightHearing(mode = 'defend') {
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    const pi = this.policeInfluence;
+    if (!pi.oversightHearingPending) return { ok: false, reason: 'No active No-Confidence Hearing.' };
+    const cfg = CONFIG.POLICE_CHIEF || {};
+    if (mode === 'defend') {
+      const cost = cfg.oversightDefendCredCost ?? 200;
+      if ((this.policeCredibility || 0) < cost) {
+        return { ok: false, reason: `Insufficient Credibility (${cost} ★ required).` };
+      }
+      this.policeCredibility -= cost;
+      this.policeMoralScore = (this.policeMoralScore ?? 10) + 10;
+      pi.oversightHearingPending = false;
+      pi.consecutiveFailCrimeMonths = 0;
+      this.addAlert(`⚖ NO-CONFIDENCE HEARING SURVIVED: Chief ${this.policeChiefName} defended precinct policy using ${cost} ★ Credibility!`, 'combo');
+      return { ok: true, survived: true };
+    }
+    if (mode === 'bribe') {
+      const cost = cfg.oversightBribeFundsCost ?? 15000;
+      if ((this.policeMoney || 0) < cost) {
+        return { ok: false, reason: `Insufficient Personal Funds ($${cost.toLocaleString()} required).` };
+      }
+      this.policeMoney -= cost;
+      this.policeMoralScore = (this.policeMoralScore ?? 10) - 20;
+      pi.oversightHearingPending = false;
+      pi.consecutiveFailCrimeMonths = 0;
+      if (Math.random() < (CONFIG.POLICE_INFLUENCE?.plantBackfireChance ?? 0.20)) {
+        pi.oversightPenaltyMonths = Math.max(pi.oversightPenaltyMonths || 0, 6);
+        this.triggerCorruptionCrimeSurge('Leaked council bribe during Precinct No-Confidence Hearing emboldened street crime');
+        this.recalculateAll();
+        return { ok: true, survived: false, backfired: true };
+      }
+      this.addAlert(`🟣 NO-CONFIDENCE HEARING QUASHED: Quiet $${cost.toLocaleString()} council payouts buried the vote.`, 'warn');
+      return { ok: true, survived: true };
+    }
+    // Accept censure
+    pi.oversightHearingPending = false;
+    pi.consecutiveFailCrimeMonths = 0;
+    pi.oversightPenaltyMonths = Math.max(pi.oversightPenaltyMonths || 0, 6);
+    this.addAlert(`⚠ PRECINCT CENSURE APPLIED (6 mo): -1 officer slot cap and -10% Chief election support until crime improves.`, 'danger');
+    this.recalculateAll();
+    return { ok: true, survived: false };
+  }
+
+  // Mayor Anti-Police-Chief No-Confidence Vote (works against AI Police Chief when Player is Mayor, or against Player Chief when AI Mayor calls it)
+  callMayorNoConfidenceOnChief(isAIMayor = false) {
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    const pi = this.policeInfluence;
+    const cfg = CONFIG.POLICE_INFLUENCE?.mayorNoConfidence || { cityCost: 6000, cooldownMonths: 12, baseSuccessChance: 0.30 };
+    if ((pi.mayorNoConfidenceCooldownMonths || 0) > 0) {
+      return { ok: false, reason: `City Council No-Confidence Vote on cooldown (${pi.mayorNoConfidenceCooldownMonths} mo remaining).` };
+    }
+    if (!isAIMayor && this.money < cfg.cityCost) {
+      return { ok: false, reason: `Insufficient City Funds ($${cfg.cityCost.toLocaleString()} required).` };
+    }
+    if (!isAIMayor) {
+      this.money -= cfg.cityCost;
+    } else if (this.money >= cfg.cityCost) {
+      this.money -= cfg.cityCost;
+    }
+    pi.mayorNoConfidenceCooldownMonths = cfg.cooldownMonths ?? 12;
+
+    if (this.playerRole === 'police') {
+      // Trigger formal No-Confidence Hearing on the Player Police Chief
+      pi.oversightHearingPending = true;
+      pi.lastHeadline = {
+        type: 'anti_mayor',
+        tag: 'CITY COUNCIL // NO-CONFIDENCE HEARING',
+        title: `MAYOR ${this.mayorName.toUpperCase()} CALLS NO-CONFIDENCE VOTE AGAINST CHIEF ${this.policeChiefName.toUpperCase()}!`,
+        body: `City Hall moved to censure Chief ${this.policeChiefName} over city crime (${this.stats.avgCrime}% / Grade ${this.stats.crimeGrade || 'B'}). Open Police HQ to defend your record or bribe councilors!`
+      };
+      this.addAlert(
+        `⚖ MAYOR ${this.mayorName} CALLED A NO-CONFIDENCE VOTE AGAINST YOU! Visit Police HQ Command Desk to defend your record or settle it!`,
+        'danger'
+      );
+      return { ok: true, hearingTriggered: true };
+    }
+
+    // Player Mayor vs. AI Police Chief: Roll Council No-Confidence Vote!
+    const grade = this.stats.crimeGrade || 'B';
+    const crimeBonus = grade === 'F' ? 0.45 : (grade === 'D' ? 0.30 : (grade === 'C' ? 0.15 : 0));
+    const corruptBonus = this.aiPoliceAlignment === 'corrupt' ? 0.20 : 0;
+    const passChance = Math.min(0.90, (cfg.baseSuccessChance ?? 0.30) + crimeBonus + corruptBonus);
+    const passed = Math.random() < passChance;
+    const oldChief = this.policeChiefName || 'Mercer';
+
+    if (passed) {
+      const newChief = this.pickRandomPoliceChiefName(oldChief);
+      const newAlign = Math.random() < 0.5 ? 'good' : 'corrupt';
+      this.policeChiefName = newChief;
+      this.aiPoliceAlignment = newAlign;
+      this.aiPoliceStance = 'watchdog';
+      this.aiPoliceActivity = 'Reviewing Precinct Rosters';
+      this.aiPoliceRunningForMayor = false;
+      this.policeMoralScore = newAlign === 'corrupt' ? -25 : 25;
+      pi.mayorBadPressMonths = 0;
+      pi.aiPendingStationLobbyRequest = false;
+      pi.lastHeadline = {
+        type: 'pro_mayor',
+        tag: 'CITY COUNCIL // CHIEF REMOVED',
+        title: `NO-CONFIDENCE VOTE PASSES: Police Chief ${oldChief} Ousted by City Hall!`,
+        body: `City Council backed Mayor ${this.mayorName}'s no-confidence motion (${Math.round(passChance * 100)}% odds). Newly sworn-in Chief ${newChief} (${newAlign === 'corrupt' ? 'Corrupt' : 'Moral'}) now leads Metrovale P.D.!`
+      };
+      this.addAlert(
+        `⚖ NO-CONFIDENCE VOTE PASSED (${Math.round(passChance * 100)}%)! Chief ${oldChief} removed — New Chief ${newChief} (${(newAlign === 'corrupt' ? 'CORRUPT' : 'MORAL')}) appointed!`,
+        'combo'
+      );
+      this.recalculateAll();
+      return { ok: true, passed: true, oldChief, newChief, newAlign, passChance };
+    } else {
+      pi.lastHeadline = {
+        type: 'anti_mayor',
+        tag: 'CITY COUNCIL // VOTE FAILED',
+        title: `CHIEF ${oldChief.toUpperCase()} SURVIVES MAYOR'S NO-CONFIDENCE VOTE!`,
+        body: `Mayor ${this.mayorName}'s attempt to oust Chief ${oldChief} fell short in City Council (${Math.round(passChance * 100)}% odds), emboldening precinct leadership.`
+      };
+      this.addAlert(
+        `📋 NO-CONFIDENCE VOTE FAILED (${Math.round(passChance * 100)}%): Chief ${oldChief} survived the City Council vote!`,
+        'warn'
+      );
+      return { ok: true, passed: false, oldChief, passChance };
+    }
+  }
+
+  pickRandomPoliceChiefName(exclude = '') {
+    const pool = ['Mercer', 'Kowalski', 'Vargas', 'Stryker', 'Chen', 'Reyes', 'Calhoun', 'Hollis', 'Sato', 'Novak'];
+    const filtered = pool.filter(n => n.toLowerCase() !== String(exclude || '').toLowerCase());
+    return filtered[Math.floor(Math.random() * filtered.length)] || 'Kowalski';
+  }
+
+  // Business Man -> AI Police Chief interactions (unlocks Business Man Tablet POLICE tab)
+  donateToPoliceEquipmentByBM() {
+    const cost = 15000;
+    if ((this.businessMoney || 0) < cost) {
+      return { ok: false, reason: `Insufficient Personal Cash ($${cost.toLocaleString()} required).` };
+    }
+    if (!this.bmInfluence) this.bmInfluence = this.createDefaultBMInfluence();
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    this.businessMoney -= cost;
+    this.bmInfluence.policeGoodwill = Math.min(100, (this.bmInfluence.policeGoodwill || 0) + 40);
+    this.bmInfluence.totalInfluenceSpent = (this.bmInfluence.totalInfluenceSpent || 0) + cost;
+    if (this.aiPoliceAlignment === 'good' && (this.businessStats?.corruptCount || 0) === 0) {
+      this.policeInfluence.commercialEscorts = true;
+      this.policeInfluence.commercialEscortsPaid = true;
+      this.addAlert(`🚓 PRECINCT EQUIPMENT DONATION ($15k): Moral Chief ${this.policeChiefName} deployed Commercial Security Escorts (+12% business profit)!`, 'combo');
+    } else {
+      this.addAlert(`🚓 PRECINCT EQUIPMENT DONATION ($15k): Precinct goodwill raised to ${this.bmInfluence.policeGoodwill}/100.`, 'info');
+    }
+    this.recalculateAll();
+    return { ok: true, goodwill: this.bmInfluence.policeGoodwill };
+  }
+
+  setBusinessPoliceProtectionPact(enabled) {
+    if (!this.bmInfluence) this.bmInfluence = this.createDefaultBMInfluence();
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    const corruptCount = this.businessStats?.corruptCount || 0;
+    const cfg = CONFIG.POLICE_INFLUENCE?.protectionPact || { baseMonthlyIncome: 2000, perCorruptBizIncome: 400 };
+    const cost = cfg.baseMonthlyIncome + corruptCount * cfg.perCorruptBizIncome;
+
+    if (!enabled) {
+      this.bmInfluence.policeProtectionPact = false;
+      this.bmInfluence.policeProtectionPaid = false;
+      this.policeInfluence.protectionPact = false;
+      return { ok: true, enabled: false };
+    }
+
+    // Attempting to bribe an Honest AI Police Chief BACKFIRES -> Corrupt Failure Income Loss!
+    if (this.playerRole === 'businessman' && this.aiPoliceAlignment !== 'corrupt') {
+      this.triggerBusinessmanCorruptFailureLoss(`Moral Chief ${this.policeChiefName} publicly rejected ${this.businessmanName}'s protection bribe`);
+      this.policeInfluence.lastHeadline = {
+        type: 'anti_mayor',
+        tag: 'BRIBERY ATTEMPT EXPOSED',
+        title: `CHIEF ${this.policeChiefName.toUpperCase()} REJECTS ${this.businessmanName.toUpperCase()}'S PROTECTION BRIBE!`,
+        body: `Honest Police Chief ${this.policeChiefName} exposed an attempted payoff from Executive ${this.businessmanName}, triggering -15% business income loss for 6 months!`
+      };
+      this.recalculateAll();
+      return { ok: false, backfired: true, reason: `Moral Chief ${this.policeChiefName} rejected your bribe and went public! (-15% Business Income for 6 mo)` };
+    }
+
+    if ((this.businessMoney || 0) < cost) {
+      return { ok: false, reason: `Insufficient Personal Cash ($${cost.toLocaleString()}/mo required).` };
+    }
+    this.businessMoney -= cost;
+    this.policeMoney = (this.policeMoney || 0) + cost;
+    this.bmInfluence.policeProtectionPact = true;
+    this.bmInfluence.policeProtectionPaid = true;
+    this.policeInfluence.protectionPact = true;
+    this.addAlert(`🟣 PROTECTION PACT ACTIVE ($${cost.toLocaleString()}/mo): Corrupt Chief ${this.policeChiefName} will look the other way on your Corrupt shops.`, 'warn');
+    this.recalculateAll();
+    return { ok: true, enabled: true, cost };
+  }
+
+  // ==================== POLICE CHIEF INTER-ROLE INFLUENCE (EXCLUSIVELY CREDIBILITY OR EXCLUSIVELY FUNDS) ====================
+  setPoliceInfluenceToggle(key, enabled) {
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    const pi = this.policeInfluence;
+    const cfg = CONFIG.POLICE_INFLUENCE || {};
+
+    if (key === 'endorseMayor') {
+      const cost = cfg.endorseMayor?.credMonthly ?? 120;
+      if (enabled) {
+        if (!pi.endorseMayorPaid) {
+          if ((this.policeCredibility || 0) < cost) {
+            return { ok: false, reason: `Insufficient Credibility (${cost.toLocaleString()} ★/mo required).` };
+          }
+          this.policeCredibility -= cost;
+          pi.endorseMayorPaid = true;
+          this.policeMoralScore = (this.policeMoralScore ?? 10) + 5;
+        }
+        pi.endorseMayor = true;
+      } else {
+        pi.endorseMayor = false;
+        if (pi.endorseMayorPaid) {
+          this.policeCredibility += cost;
+          pi.endorseMayorPaid = false;
+        }
+      }
+      this.recalculateTotals();
+      return { ok: true, checked: pi.endorseMayor };
+    }
+
+    if (key === 'commercialEscorts') {
+      const cost = cfg.commercialEscorts?.credMonthly ?? 80;
+      if (enabled) {
+        if (!pi.commercialEscortsPaid) {
+          if ((this.policeCredibility || 0) < cost) {
+            return { ok: false, reason: `Insufficient Credibility (${cost.toLocaleString()} ★/mo required).` };
+          }
+          this.policeCredibility -= cost;
+          pi.commercialEscortsPaid = true;
+          this.policeMoralScore = (this.policeMoralScore ?? 10) + 4;
+        }
+        pi.commercialEscorts = true;
+      } else {
+        pi.commercialEscorts = false;
+        if (pi.commercialEscortsPaid) {
+          this.policeCredibility += cost;
+          pi.commercialEscortsPaid = false;
+        }
+      }
+      this.recalculateAll();
+      return { ok: true, checked: pi.commercialEscorts };
+    }
+
+    if (key === 'buryCityHallTips') {
+      pi.buryCityHallTips = Boolean(enabled);
+      if (enabled) this.policeMoralScore = (this.policeMoralScore ?? 10) - 8;
+      return { ok: true, checked: pi.buryCityHallTips };
+    }
+
+    if (key === 'protectionPact') {
+      pi.protectionPact = Boolean(enabled);
+      if (enabled) this.policeMoralScore = (this.policeMoralScore ?? 10) - 8;
+      return { ok: true, checked: pi.protectionPact };
+    }
+
+    return { ok: false, reason: 'Unknown Police Influence directive.' };
+  }
+
+  // Lobby Mayor for a New 2x2 Police Station:
+  // Either 1,000 Credibility (Clean) OR $50,000 Personal Funds (Corrupt) -> 10% base chance, tripled to 30% if same alignment!
+  lobbyPoliceStation(currencyType = 'credibility') {
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    const pi = this.policeInfluence;
+    const cfg = CONFIG.POLICE_INFLUENCE || {};
+    const useCred = currencyType === 'credibility';
+
+    if (useCred) {
+      const cost = cfg.lobbyStationCred?.credCost ?? 1000;
+      if ((this.policeCredibility || 0) < cost) {
+        return { ok: false, reason: `Insufficient Credibility (${cost.toLocaleString()} ★ required).` };
+      }
+      this.policeCredibility -= cost;
+      this.policeMoralScore = (this.policeMoralScore ?? 10) + 12;
+    } else {
+      const cost = cfg.lobbyStationFunds?.cashCost ?? 50000;
+      if ((this.policeMoney || 0) < cost) {
+        return { ok: false, reason: `Insufficient Personal Funds ($${cost.toLocaleString()} required).` };
+      }
+      this.policeMoney -= cost;
+      this.policeMoralScore = (this.policeMoralScore ?? 10) - 18;
+    }
+
+    const chance = this.getPoliceLobbyStationChance();
+    const chancePct = Math.round(chance * 100);
+    const sameAlign = this.getPoliceAlignment() === this.getActiveMayorAlignment();
+    const complied = Math.random() < chance;
+
+    if (complied) {
+      pi.lobbyFailStreak = 0;
+      pi.pendingStationLobby = true;
+      pi.stationLobbiesWon = (pi.stationLobbiesWon || 0) + 1;
+      const builtPos = this.buildLobbiedPoliceStation();
+      const sqTxt = builtPos ? ` at ${this.formatSquare(builtPos.x, builtPos.y)}` : ' on the next build cycle';
+      pi.lastHeadline = {
+        type: 'pro_mayor',
+        tag: 'PRECINCT EXPANSION APPROVED',
+        title: `NEW POLICE STATION APPROVED: Mayor ${this.mayorName} Grants Chief ${this.policeChiefName}'s Petition!`,
+        body: `Following ${useCred ? 'a high-credibility public petition' : 'a quiet City Hall funding deal'}, Mayor ${this.mayorName} authorized a brand-new 2x2 Police Station${sqTxt} (+6 officers)!`
+      };
+      this.addAlert(
+        `🚓 STATION LOBBY SUCCEEDED (${chancePct}%${sameAlign ? ' SAME ALIGNMENT 3×' : ''})! Mayor ${this.mayorName} built a new Police Station${sqTxt} (+6 officers)!`,
+        'combo',
+        builtPos || null
+      );
+      this.recalculateAll();
+      return { ok: true, complied: true, chancePct, builtPos };
+    } else {
+      pi.lobbyFailStreak = (pi.lobbyFailStreak || 0) + 1;
+      const nextChancePct = Math.round(this.getPoliceLobbyStationChance() * 100);
+      this.addAlert(
+        `📋 STATION LOBBY REJECTED (${chancePct}% chance${sameAlign ? ' • Same Alignment' : ''}): Mayor ${this.mayorName} declined. Momentum +5% -> next attempt ${nextChancePct}%!`,
+        'warn'
+      );
+      return { ok: true, complied: false, chancePct, nextChancePct };
+    }
+  }
+
+  buildLobbiedPoliceStation() {
+    // Find an open 2x2 land parcel near a road (preferring higher-crime districts!)
+    let best = null;
+    let bestScore = -Infinity;
+    for (let y = 4; y < this.size - 5; y++) {
+      for (let x = 4; x < this.size - 5; x++) {
+        let canFit = true;
+        let crimeSum = 0;
+        let touchesRoad = false;
+        for (let dy = 0; dy < 2 && canFit; dy++) {
+          for (let dx = 0; dx < 2; dx++) {
+            const t = this.getTile(x + dx, y + dy);
+            if (!t || t.terrain === 'river' || t.terrain === 'lake' || t.building) {
+              canFit = false;
+              break;
+            }
+            crimeSum += (t.crime || 0);
+          }
+        }
+        if (!canFit) continue;
+        for (let dy = -1; dy <= 2; dy++) {
+          for (let dx = -1; dx <= 2; dx++) {
+            if (dx >= 0 && dx < 2 && dy >= 0 && dy < 2) continue;
+            const nt = this.getTile(x + dx, y + dy);
+            if (this.isRoadSurface(nt)) touchesRoad = true;
+          }
+        }
+        if (!touchesRoad) continue;
+        const distInfo = this.getPoliceDistanceEffectiveness(x, y);
+        const score = crimeSum + Math.min(20, distInfo.dist) * 2.5;
+        if (score > bestScore) {
+          bestScore = score;
+          best = { x, y };
+        }
+      }
+    }
+    if (best) {
+      const res = this.placeTool(best.x, best.y, 'police', true);
+      if (res.ok) {
+        for (let dy = 0; dy < 2; dy++) {
+          for (let dx = 0; dx < 2; dx++) {
+            const st = this.getTile(best.x + dx, best.y + dy);
+            if (st) {
+              st.undergroundPower = true;
+              st.undergroundWater = true;
+              st.powered = true;
+              st.watered = true;
+            }
+          }
+        }
+        if (this.policeInfluence) this.policeInfluence.pendingStationLobby = false;
+        this.recalculateAll();
+        return best;
+      }
+    }
+    return null;
+  }
+
+  impeachAIMayor(reasonText = 'sweeping City Hall corruption findings') {
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    const oldName = this.mayorName || 'Charles';
+    const newName = this.pickRandomAIMayorName(oldName);
+    const newAlign = Math.random() < 0.5 ? 'good' : 'corrupt';
+    this.mayorName = newName;
+    this.aiMayorAlignment = newAlign;
+    this.activeCampaignOptions = {};
+    this.paidThisMonth = {};
+    this.campaignMonthsActive = {};
+    if (this.mayorCommunity) {
+      this.mayorCommunity.backroomDeal = false;
+      this.mayorCommunity.permitFreeze = false;
+      this.mayorCommunity.antiBusinessFakeNews = false;
+    }
+    this.policeInfluence.mayorImpeachments = (this.policeInfluence.mayorImpeachments || 0) + 1;
+    this.policeInfluence.mayorBadPressMonths = 0;
+    this.policeInfluence.lastHeadline = {
+      type: 'anti_mayor',
+      tag: '🔴 BREAKING NEWS // IMPEACHMENT',
+      title: `MAYOR ${oldName.toUpperCase()} IMPEACHED & REMOVED FROM OFFICE!`,
+      body: `Following ${reasonText} led by Chief ${this.policeChiefName || 'Mercer'}, City Council voted to remove Mayor ${oldName} immediately. Interim Mayor ${newName} (${newAlign === 'corrupt' ? 'Corrupt' : 'Moral'}) has been sworn in!`
+    };
+    this.addAlert(
+      `⚖ BREAKING: Mayor ${oldName} IMPEACHED & REMOVED FROM OFFICE! New Mayor ${newName} (${(newAlign === 'corrupt' ? 'CORRUPT' : 'MORAL')}) sworn in at City Hall!`,
+      'combo'
+    );
+    this.recalculateAll();
+    return { oldName, newName, newAlign };
+  }
+
+  // Clean (Credibility ONLY): Investigate Mayor -> -15% Election Bad Press (6 mo) + Impeachment Hearing Vote (20% Ineligible Next Election)
+  investigateMayorFromHQ(isAI = false) {
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    const pi = this.policeInfluence;
+    const allCfg = CONFIG.POLICE_INFLUENCE || {};
+    const cfg = allCfg.investigateMayor || { credCost: 250, badPressMonths: 6, votePenalty: 15, impeachIneligibleChance: 0.20 };
+    if ((pi.mayorActionCooldownMonths || 0) > 0) {
+      return { ok: false, reason: `Mayor action on cooldown (${pi.mayorActionCooldownMonths} mo remaining).` };
+    }
+    if ((this.policeCredibility || 0) < cfg.credCost) {
+      return { ok: false, reason: `Insufficient Credibility (${cfg.credCost.toLocaleString()} ★ required).` };
+    }
+    this.policeCredibility -= cfg.credCost;
+    this.policeMoralScore = (this.policeMoralScore ?? 10) + 10;
+    pi.mayorActionCooldownMonths = allCfg.actionCooldownMonths ?? 6;
+    // Non-stacking repeat: refreshes 6-month -15% bad press window without escalating penalty
+    pi.mayorBadPressMonths = cfg.badPressMonths || 6;
+    pi.mayorBadPressPlanted = false;
+
+    const mc = this.mayorCommunity || {};
+    const activeCorruptPol = Boolean(mc.backroomDeal || mc.permitFreeze || mc.antiBusinessFakeNews);
+    const activeCorruptCamp = Object.keys(this.activeCampaignOptions || {}).some(id => {
+      if (!this.activeCampaignOptions[id]) return false;
+      const opt = this.getCampaignOptions().find(o => o.id === id);
+      return opt && opt.category === 'corrupt';
+    });
+    const isCorrupt = this.getActiveMayorAlignment() === 'corrupt' || activeCorruptPol || activeCorruptCamp;
+
+    // Impeachment Hearing Vote: 20% chance Mayor is deemed INELIGIBLE to run in the next election (non-stacking)
+    const hearingChance = cfg.impeachIneligibleChance ?? 0.20;
+    const deemedIneligible = Math.random() < hearingChance;
+    if (deemedIneligible) {
+      pi.mayorIneligibleNextElection = true;
+      pi.mayorImpeachments = (pi.mayorImpeachments || 0) + 1;
+    }
+
+    // When Mayor is Corrupt, reports of City Hall corruption also risk emboldening criminals (+20% crime)
+    let crimeSurged = false;
+    if (isCorrupt && Math.random() < 0.45) {
+      crimeSurged = true;
+      this.triggerCorruptionCrimeSurge(`Reports of corruption in Mayor ${this.mayorName}'s office emboldened criminals`);
+    }
+
+    pi.lastHeadline = {
+      type: 'anti_mayor',
+      tag: deemedIneligible ? '🔴 IMPEACHMENT HEARING // BARRED FROM RE-ELECTION' : 'PRECINCT INVESTIGATION // -15% BAD PRESS',
+      title: deemedIneligible
+        ? `IMPEACHMENT VOTE: Mayor ${this.mayorName.toUpperCase()} Deemed INELIGIBLE to Run Next Election!`
+        : `CITY HALL PROBE: Chief ${this.policeChiefName || 'Mercer'} Hits Mayor ${this.mayorName || 'Charles'} with -15% Bad Press!`,
+      body: deemedIneligible
+        ? `Following Chief ${this.policeChiefName}'s precinct probe, City Council held an impeachment hearing and voted (20% threshold) to bar Mayor ${this.mayorName} from seeking re-election, alongside -15% election damage!`
+        : `Chief ${this.policeChiefName}'s formal probe triggered 6 months of severe bad press (-15% election vote damage) and an impeachment hearing—Mayor ${this.mayorName} narrowly kept ballot eligibility.`
+    };
+    this.addAlert(
+      deemedIneligible
+        ? `⚖ IMPEACHMENT HEARING VOTE PASSED: Mayor ${this.mayorName} is INELIGIBLE to run in the next election amid severe bad press!`
+        : `🔍 MAYOR INVESTIGATION: Severe bad press hit City Hall and an impeachment hearing was held (Mayor survived eligibility vote).`,
+      deemedIneligible ? 'combo' : (isAI && this.playerRole === 'mayor' ? 'danger' : 'info')
+    );
+    this.recalculateAll();
+    return { ok: true, deemedIneligible, isCorrupt, crimeSurged };
+  }
+
+  // Corrupt (Personal Funds ONLY): Plant Evidence on Mayor -> 20% Backfire (+20% Crime Surge!) OR -15% Bad Press + Impeachment Hearing (20% Ineligible)
+  plantEvidenceOnMayor(isAI = false) {
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    const pi = this.policeInfluence;
+    const allCfg = CONFIG.POLICE_INFLUENCE || {};
+    const cfg = allCfg.plantEvidenceMayor || { cashCost: 15000, badPressMonths: 6, votePenalty: 15, impeachIneligibleChance: 0.20 };
+    if ((pi.mayorActionCooldownMonths || 0) > 0) {
+      return { ok: false, reason: `Mayor action on cooldown (${pi.mayorActionCooldownMonths} mo remaining).` };
+    }
+    if ((this.policeMoney || 0) < cfg.cashCost) {
+      return { ok: false, reason: `Insufficient Personal Funds ($${cfg.cashCost.toLocaleString()} required).` };
+    }
+    this.policeMoney -= cfg.cashCost;
+    this.policeMoralScore = (this.policeMoralScore ?? 10) - 22;
+    pi.mayorActionCooldownMonths = allCfg.actionCooldownMonths ?? 6;
+
+    // 20% Backfire Risk: Unconfirmed reports of police corruption leak -> +20% citywide crime!
+    if (Math.random() < (allCfg.plantBackfireChance ?? 0.20)) {
+      this.policeCredibility = Math.max(0, (this.policeCredibility || 0) - 40);
+      this.triggerCorruptionCrimeSurge(`Unconfirmed reports of Chief ${this.policeChiefName} planting evidence on City Hall emboldened criminals`);
+      pi.lastHeadline = {
+        type: 'pro_mayor',
+        tag: '🚨 PRECINCT SCANDAL // BACKFIRE',
+        title: `SETUP EXPOSED: Rumors of Planted Police Evidence Spark +20% Citywide Crime Wave!`,
+        body: `Whistleblowers leaked Chief ${this.policeChiefName}'s attempt to plant evidence against Mayor ${this.mayorName}. The setup failed, costing the Chief -40 ★ Credibility while criminals surge across Metrovale!`
+      };
+      this.recalculateAll();
+      return { ok: true, backfired: true, deemedIneligible: false, planted: true };
+    }
+
+    // Non-stacking repeat: refreshes 6-month -15% bad press window
+    pi.mayorBadPressMonths = cfg.badPressMonths || 6;
+    pi.mayorBadPressPlanted = true;
+
+    const hearingChance = cfg.impeachIneligibleChance ?? 0.20;
+    const deemedIneligible = Math.random() < hearingChance;
+    if (deemedIneligible) {
+      pi.mayorIneligibleNextElection = true;
+      pi.mayorImpeachments = (pi.mayorImpeachments || 0) + 1;
+    }
+
+    // Corrupt precinct/mayor scandal still risks +20% crime surge
+    let crimeSurged = false;
+    if (Math.random() < 0.35) {
+      crimeSurged = true;
+      this.triggerCorruptionCrimeSurge(`Rumors surrounding the Mayor ${this.mayorName} corruption scandal emboldened street gangs`);
+    }
+
+    pi.lastHeadline = {
+      type: 'anti_mayor',
+      tag: deemedIneligible ? '🔴 IMPEACHMENT HEARING // BARRED FROM RE-ELECTION' : 'CITY HALL SCANDAL // -15% BAD PRESS',
+      title: deemedIneligible
+        ? `BOMBSHELL IMPEACHMENT: Mayor ${this.mayorName.toUpperCase()} Barred From Next Election!`
+        : `BOMBSHELL FILES: "Incriminating" Ledger Deals Mayor ${this.mayorName || 'Charles'} -15% Election Hit!`,
+      body: deemedIneligible
+        ? `Planted precinct evidence triggered an emergency City Council impeachment hearing — Council voted to bar Mayor ${this.mayorName} from running in the next election!`
+        : `Leaked precinct evidence ignited 6 months of severe bad press (-15% election damage), though Mayor ${this.mayorName} narrowly survived the impeachment eligibility vote.`
+    };
+    this.addAlert(
+      deemedIneligible
+        ? `🟣 PLANTED EVIDENCE IMPEACHMENT VOTE: Mayor ${this.mayorName} deemed INELIGIBLE for next election amid severe bad press!`
+        : `🟣 EVIDENCE PLANTED ON MAYOR ${this.mayorName}: Severe bad press hit City Hall and an impeachment hearing was held!`,
+      'warn'
+    );
+    this.recalculateAll();
+    return { ok: true, backfired: false, deemedIneligible, planted: true, crimeSurged };
+  }
+
+  // Clean (Credibility ONLY): Investigate Business Man -> -20% Profit Loss (6 mo) + Fines + 35% Shutdown on Corrupt Businesses + Corrupt Failure Loss!
+  investigateBusinessmanFromHQ(isAI = false) {
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    const pi = this.policeInfluence;
+    const allCfg = CONFIG.POLICE_INFLUENCE || {};
+    const cfg = allCfg.investigateBusiness || { credCost: 180, profitLossMonths: 6, finePerBiz: 3000, shutdownChance: 0.35 };
+    if ((pi.bizActionCooldownMonths || 0) > 0) {
+      return { ok: false, reason: `Business Man action on cooldown (${pi.bizActionCooldownMonths} mo remaining).` };
+    }
+    if ((this.policeCredibility || 0) < cfg.credCost) {
+      return { ok: false, reason: `Insufficient Credibility (${cfg.credCost.toLocaleString()} ★ required).` };
+    }
+    this.policeCredibility -= cfg.credCost;
+    this.policeMoralScore = (this.policeMoralScore ?? 10) + 10;
+    pi.bizActionCooldownMonths = allCfg.actionCooldownMonths ?? 6;
+    pi.bizProfitPenaltyMonths = cfg.profitLossMonths || 6;
+    pi.bizPenaltyPlanted = false;
+
+    let totalFines = 0;
+    let shutdownCount = 0;
+    let corruptFound = 0;
+
+    for (let y = 0; y < this.size; y++) {
+      for (let x = 0; x < this.size; x++) {
+        const b = this.grid[y][x]?.building;
+        if (!b || !b.ownedByPlayer || b.businessEthics !== 'corrupt') continue;
+        corruptFound++;
+        b.exposedCorruptByPolice = true;
+        const fine = cfg.finePerBiz ?? 3000;
+        this.businessMoney = Math.max(0, (this.businessMoney || 0) - fine);
+        this.money += fine;
+        totalFines += fine;
+        if (Math.random() < (cfg.shutdownChance ?? 0.35)) {
+          b.ownedByPlayer = false;
+          b.loanBalance = 0;
+          b.loanMonthlyPayment = 0;
+          b.businessEthics = 'good';
+          b.exposedCorruptByPolice = false;
+          shutdownCount++;
+        }
+      }
+    }
+
+    if (corruptFound > 0) {
+      this.triggerBusinessmanCorruptFailureLoss(`${corruptFound} corrupt holding(s) exposed during Chief ${this.policeChiefName}'s commerce raid`);
+    }
+
+    pi.bizFinesLevied = (pi.bizFinesLevied || 0) + totalFines;
+    pi.bizShutdownsCount = (pi.bizShutdownsCount || 0) + shutdownCount;
+    pi.lastHeadline = {
+      type: 'anti_mayor',
+      tag: 'PRECINCT COMMERCE CRACKDOWN',
+      title: `BUSINESS RAIDS: Executive ${this.businessmanName || 'Vance'} Hit with -20% Profit Slump${shutdownCount > 0 ? ` & ${shutdownCount} Business Shutdown${shutdownCount === 1 ? '' : 's'}!` : '!'}`,
+      body: `Chief ${this.policeChiefName || 'Mercer'} audited ${this.businessmanName}'s empire, levying $${totalFines.toLocaleString()} in fines${shutdownCount > 0 ? ` and revoking licenses on ${shutdownCount} corrupt property(ies)—forcing rebuy` : ''}.`
+    };
+    this.addAlert(
+      `🔍 BUSINESS INVESTIGATION: Profits damaged, $${totalFines.toLocaleString()} fined across ${corruptFound} corrupt shop(s), ${shutdownCount} shut down!`,
+      isAI && this.playerRole === 'businessman' ? 'danger' : 'combo'
+    );
+    this.recalculateAll();
+    return { ok: true, corruptFound, totalFines, shutdownCount };
+  }
+
+  // Corrupt (Personal Funds ONLY): Plant Evidence on Business Man -> 20% Backfire (+20% Crime Surge!) OR -20% Profit Loss + Fines + 35% Shutdowns
+  plantEvidenceOnBusinessman(isAI = false) {
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    const pi = this.policeInfluence;
+    const allCfg = CONFIG.POLICE_INFLUENCE || {};
+    const cfg = allCfg.plantEvidenceBusiness || { cashCost: 12000, profitLossMonths: 6, finePerBiz: 3000, shutdownChance: 0.35, maxTargets: 4 };
+    if ((pi.bizActionCooldownMonths || 0) > 0) {
+      return { ok: false, reason: `Business Man action on cooldown (${pi.bizActionCooldownMonths} mo remaining).` };
+    }
+    if ((this.policeMoney || 0) < cfg.cashCost) {
+      return { ok: false, reason: `Insufficient Personal Funds ($${cfg.cashCost.toLocaleString()} required).` };
+    }
+    this.policeMoney -= cfg.cashCost;
+    this.policeMoralScore = (this.policeMoralScore ?? 10) - 20;
+    pi.bizActionCooldownMonths = allCfg.actionCooldownMonths ?? 6;
+
+    // 20% Backfire Risk: Unconfirmed reports of police corruption leak -> +20% citywide crime!
+    if (Math.random() < (allCfg.plantBackfireChance ?? 0.20)) {
+      this.policeCredibility = Math.max(0, (this.policeCredibility || 0) - 40);
+      this.triggerCorruptionCrimeSurge(`Unconfirmed reports of Chief ${this.policeChiefName} framing ${this.businessmanName}'s businesses emboldened criminals`);
+      pi.lastHeadline = {
+        type: 'anti_mayor',
+        tag: '🚨 PRECINCT SCANDAL // BACKFIRE',
+        title: `FRAMED RAID LEAKED: Police Corruption Reports Trigger +20% Crime Surge!`,
+        body: `Security footage exposed Chief ${this.policeChiefName}'s attempt to plant contraband at ${this.businessmanName}'s properties. No shops were fined, Chief lost -40 ★, and criminals are surging!`
+      };
+      this.recalculateAll();
+      return { ok: true, backfired: true, targeted: 0, totalFines: 0, shutdownCount: 0 };
+    }
+
+    pi.bizProfitPenaltyMonths = cfg.profitLossMonths || 6;
+    pi.bizPenaltyPlanted = true;
+
+    const ownedTiles = [];
+    for (let y = 0; y < this.size; y++) {
+      for (let x = 0; x < this.size; x++) {
+        const b = this.grid[y][x]?.building;
+        if (b && b.ownedByPlayer && (b.zoneType === 'comm' || b.zoneType === 'ind')) {
+          ownedTiles.push(this.grid[y][x]);
+        }
+      }
+    }
+
+    // Target up to maxTargets owned properties (works even on Honest businesses!)
+    const targets = ownedTiles.slice(0, cfg.maxTargets ?? 4);
+    let totalFines = 0;
+    let shutdownCount = 0;
+    for (const t of targets) {
+      const b = t.building;
+      const fine = cfg.finePerBiz ?? 3000;
+      this.businessMoney = Math.max(0, (this.businessMoney || 0) - fine);
+      this.money += fine;
+      totalFines += fine;
+      if (Math.random() < (cfg.shutdownChance ?? 0.35)) {
+        b.ownedByPlayer = false;
+        b.loanBalance = 0;
+        b.loanMonthlyPayment = 0;
+        b.businessEthics = 'good';
+        b.exposedCorruptByPolice = false;
+        shutdownCount++;
+      }
+    }
+
+    pi.bizFinesLevied = (pi.bizFinesLevied || 0) + totalFines;
+    pi.bizShutdownsCount = (pi.bizShutdownsCount || 0) + shutdownCount;
+    pi.lastHeadline = {
+      type: 'anti_mayor',
+      tag: 'CONTRABAND SEIZURE // BUSINESS SCANDAL',
+      title: `RAIDS ROCK ${this.businessmanName?.toUpperCase() || 'VANCE'}'S EMPIRE: -20% Profit Crash${shutdownCount > 0 ? ` & ${shutdownCount} Seized!` : '!'}`,
+      body: `Contraband "discovered" during precinct sweeps resulted in $${totalFines.toLocaleString()} in fines and ${shutdownCount} forced shutdown(s) across ${this.businessmanName || 'Vance'}'s holdings.`
+    };
+    this.addAlert(
+      `🟣 EVIDENCE PLANTED ON BUSINESS MAN: Profits damaged, $${totalFines.toLocaleString()} fined, ${shutdownCount} business(es) shut down!`,
+      isAI && this.playerRole === 'businessman' ? 'danger' : 'warn'
+    );
+    this.recalculateAll();
+    return { ok: true, backfired: false, targeted: targets.length, totalFines, shutdownCount };
+  }
+
+  billPoliceInfluenceForNewMonth() {
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    const pi = this.policeInfluence;
+    const cfg = CONFIG.POLICE_INFLUENCE || {};
+
+    if ((pi.mayorBadPressMonths || 0) > 0) pi.mayorBadPressMonths--;
+    if ((pi.bizProfitPenaltyMonths || 0) > 0) pi.bizProfitPenaltyMonths--;
+    if ((pi.mayorActionCooldownMonths || 0) > 0) pi.mayorActionCooldownMonths--;
+    if ((pi.bizActionCooldownMonths || 0) > 0) pi.bizActionCooldownMonths--;
+    if ((pi.mayorNoConfidenceCooldownMonths || 0) > 0) pi.mayorNoConfidenceCooldownMonths--;
+    if ((pi.corruptionCrimeSurgeMonths || 0) > 0) pi.corruptionCrimeSurgeMonths--;
+    if ((pi.oversightPenaltyMonths || 0) > 0) pi.oversightPenaltyMonths--;
+
+    // Clean monthly Credibility toggles + concrete payoffs for the Chief!
+    pi.endorseMayorPaid = false;
+    if (pi.endorseMayor) {
+      const cost = cfg.endorseMayor?.credMonthly ?? 120;
+      if ((this.policeCredibility || 0) >= cost) {
+        this.policeCredibility -= cost;
+        pi.endorseMayorPaid = true;
+        pi.endorseMayorMonths = (pi.endorseMayorMonths || 0) + 1;
+        this.policeMoralScore = (this.policeMoralScore ?? 10) + 2;
+        // Precinct Grant bonus from supporting City Hall
+        this.policeMoney = (this.policeMoney || 0) + (cfg.endorseMayor?.monthlyGrant ?? 500);
+      } else {
+        pi.endorseMayor = false;
+        if (this.playerRole === 'police') this.addAlert('Public Safety Endorsement turned off (insufficient Credibility).', 'warn');
+      }
+    }
+
+    pi.commercialEscortsPaid = false;
+    if (pi.commercialEscorts) {
+      const cost = cfg.commercialEscorts?.credMonthly ?? 80;
+      if ((this.policeCredibility || 0) >= cost) {
+        this.policeCredibility -= cost;
+        pi.commercialEscortsPaid = true;
+        this.policeMoralScore = (this.policeMoralScore ?? 10) + 2;
+        // Civic Safety Rebate when Crime Grade is A or S
+        const g = this.stats?.crimeGrade || 'B';
+        if (g === 'S' || g === 'A') {
+          this.policeCredibility += (cfg.commercialEscorts?.gradeASRebateCred ?? 20);
+        }
+      } else {
+        pi.commercialEscorts = false;
+        if (this.playerRole === 'police') this.addAlert('Commercial Security Escorts turned off (insufficient Credibility).', 'warn');
+      }
+    }
+
+    // Corrupt monthly Personal Funds income pacts (exclusively Funds, shifts alignment corrupt!)
+    if (this.playerRole === 'police') {
+      if (pi.buryCityHallTips) {
+        this.policeMoney = (this.policeMoney || 0) + (cfg.buryCityHallTips?.monthlyIncome ?? 2500);
+        this.policeMoralScore = (this.policeMoralScore ?? 10) - 3;
+      }
+      if (pi.protectionPact) {
+        const corruptCount = this.businessStats?.corruptCount || 0;
+        const pay = (cfg.protectionPact?.baseMonthlyIncome ?? 2000) + corruptCount * (cfg.protectionPact?.perCorruptBizIncome ?? 400);
+        this.policeMoney = (this.policeMoney || 0) + pay;
+        this.policeMoralScore = (this.policeMoralScore ?? 10) - 3;
+      }
+    }
+
+    // Precinct Oversight tracking: 3 consecutive Grade F months -> City Council No-Confidence Hearing!
+    const grade = this.stats?.crimeGrade || 'B';
+    if (this.playerRole === 'police') {
+      if (grade === 'F') {
+        pi.consecutiveFailCrimeMonths = (pi.consecutiveFailCrimeMonths || 0) + 1;
+        const trig = CONFIG.POLICE_CHIEF?.oversightFailMonthsTrigger ?? 3;
+        if (pi.consecutiveFailCrimeMonths >= trig && !pi.oversightHearingPending) {
+          this.callMayorNoConfidenceOnChief(true);
+        }
+      } else {
+        pi.consecutiveFailCrimeMonths = 0;
+      }
+    }
+  }
+
+  // ==================== POLICE CHIEF RUNNING FOR MAYOR CAMPAIGN (EXCLUSIVE CURRENCY TRACKS) ====================
+  getPoliceCampaignOptions() {
+    return [
+      // Moral Track (Paid EXCLUSIVELY in ★ Credibility)
+      { id: 'chief_town_halls', name: 'Neighborhood Safety Town Halls', category: 'moral', currency: 'credibility', cost: 40, monthlyMod: 0.50 },
+      { id: 'chief_crime_record', name: 'Broadcast Precinct Crime Record', category: 'moral', currency: 'credibility', cost: 80, monthlyMod: 0.90 },
+      { id: 'chief_civic_coalition', name: 'First-Responder & Civic Endorsements', category: 'moral', currency: 'credibility', cost: 140, monthlyMod: 1.35 },
+      // Corrupt Track (Paid EXCLUSIVELY in $ Personal Funds)
+      { id: 'chief_slush_ads', name: 'Dark-Money Attack Ads', category: 'corrupt', currency: 'funds', cost: 4000, monthlyMod: 0.70 },
+      { id: 'chief_whisper_smear', name: 'Leak Precinct Dossiers on Incumbent', category: 'corrupt', currency: 'funds', cost: 7500, monthlyMod: 1.15 },
+      { id: 'chief_ballot_muscle', name: 'Precinct Union Ballot Pressure', category: 'corrupt', currency: 'funds', cost: 12000, monthlyMod: 1.65 }
+    ];
+  }
+
+  getActivePoliceCampaignCategory() {
+    const opts = this.getPoliceCampaignOptions();
+    for (const o of opts) {
+      if (this.policeActiveCampaignOptions?.[o.id]) return o.category;
+    }
+    return null;
+  }
+
+  togglePoliceCampaignOption(optId, checked) {
+    if (this.year % 2 !== 1) return { ok: false, reason: 'Campaign options are only active in odd election years.' };
+    if (!this.playerRunningForMayor) return { ok: false, reason: 'Check "Run for Mayor" first.' };
+    const opt = this.getPoliceCampaignOptions().find(o => o.id === optId);
+    if (!opt) return { ok: false, reason: 'Unknown campaign option.' };
+    if (!this.policeActiveCampaignOptions) this.policeActiveCampaignOptions = {};
+    if (!this.policePaidThisMonth) this.policePaidThisMonth = {};
+
+    const activeCat = this.getActivePoliceCampaignCategory();
+    if (checked && activeCat && activeCat !== opt.category) {
+      return { ok: false, reason: 'Moral (Credibility) and Corrupt (Funds) campaign tracks are mutually exclusive.' };
+    }
+
+    if (checked) {
+      if (!this.policePaidThisMonth[opt.id]) {
+        if (opt.currency === 'credibility') {
+          if ((this.policeCredibility || 0) < opt.cost) {
+            return { ok: false, reason: `Insufficient Credibility (${opt.cost} ★/mo required).` };
+          }
+          this.policeCredibility -= opt.cost;
+          this.policeMoralScore = (this.policeMoralScore ?? 10) + 5;
+        } else {
+          if ((this.policeMoney || 0) < opt.cost) {
+            return { ok: false, reason: `Insufficient Personal Funds ($${opt.cost.toLocaleString()}/mo required).` };
+          }
+          this.policeMoney -= opt.cost;
+          this.policeMoralScore = (this.policeMoralScore ?? 10) - 8;
+        }
+        this.policePaidThisMonth[opt.id] = true;
+      }
+      this.policeActiveCampaignOptions[opt.id] = true;
+    } else {
+      this.policeActiveCampaignOptions[opt.id] = false;
+      if (this.policePaidThisMonth[opt.id]) {
+        if (opt.currency === 'credibility') this.policeCredibility += opt.cost;
+        else this.policeMoney += opt.cost;
+        this.policePaidThisMonth[opt.id] = false;
+      }
+    }
+    return { ok: true, checked };
+  }
+
+  billActivePoliceCampaignOptionsForNewMonth() {
+    if (!this.playerRunningForMayor || this.playerRole !== 'police') return;
+    if (!this.policeActiveCampaignOptions) this.policeActiveCampaignOptions = {};
+    if (!this.policePaidThisMonth) this.policePaidThisMonth = {};
+    for (const opt of this.getPoliceCampaignOptions()) {
+      if (!this.policeActiveCampaignOptions[opt.id]) continue;
+      if (opt.currency === 'credibility') {
+        if ((this.policeCredibility || 0) >= opt.cost) {
+          this.policeCredibility -= opt.cost;
+          this.policePaidThisMonth[opt.id] = true;
+        } else {
+          this.policeActiveCampaignOptions[opt.id] = false;
+          this.policePaidThisMonth[opt.id] = false;
+          this.addAlert(`Campaign option "${opt.name}" turned off (insufficient Credibility).`, 'warn');
+        }
+      } else {
+        if ((this.policeMoney || 0) >= opt.cost) {
+          this.policeMoney -= opt.cost;
+          this.policePaidThisMonth[opt.id] = true;
+          // Tier 3 Corrupt Campaign ("Precinct Union Ballot Pressure") carries a 10%/mo media leak risk -> +20% crime surge
+          if (opt.id === 'chief_ballot_muscle' && Math.random() < 0.10) {
+            this.triggerCorruptionCrimeSurge('Leaked Precinct Union ballot-pressure memos emboldened street gangs');
+          }
+        } else {
+          this.policeActiveCampaignOptions[opt.id] = false;
+          this.policePaidThisMonth[opt.id] = false;
+          this.addAlert(`Campaign option "${opt.name}" turned off (insufficient Personal Funds).`, 'warn');
+        }
+      }
+    }
   }
 
   getPoliceStationAtTile(gx, gy) {
@@ -792,20 +1819,27 @@ class CityWorld {
     const rad = cfg.patrolSweepRadius ?? 3;
     const days = cfg.patrolDurationDays ?? 7;
     const { effectiveness } = this.getPoliceDistanceEffectiveness(tx, ty);
+    const pi = this.policeInfluence || {};
+    const escortsActive = Boolean(pi.commercialEscorts && pi.commercialEscortsPaid);
+    const commBonus = escortsActive ? (CONFIG.POLICE_INFLUENCE?.commercialEscorts?.commPatrolBonus ?? 0.15) : 0;
     if (!this.policeTilePatrol) this.policeTilePatrol = {};
     this.applyRadialEffect(tx, ty, rad, (nt) => {
       const key = `${nt.x},${nt.y}`;
       const prev = this.policeTilePatrol[key];
-      const nextEff = prev && prev.daysLeft >= days ? Math.max(prev.effectiveness, effectiveness) : effectiveness;
+      const isComm = nt.building && nt.building.zoneType === 'comm';
+      const tileEff = Math.min(1.0, effectiveness + (isComm ? commBonus : 0));
+      const nextEff = prev && prev.daysLeft >= days ? Math.max(prev.effectiveness, tileEff) : tileEff;
       this.policeTilePatrol[key] = { daysLeft: days, effectiveness: nextEff };
     });
   }
 
-  // Smooth real-time movement for all Police Chief Patrol Cruisers along their closed road loops
+  // Smooth real-time movement for all Police Patrol Cruisers (both Player Chief & Autonomous AI Chief!)
   stepMovingPatrols(dt, speedMultiplier = 1) {
-    if (this.playerRole !== 'police' || !speedMultiplier || speedMultiplier <= 0) return;
+    if (!speedMultiplier || speedMultiplier <= 0) return;
+    if (!Array.isArray(this.policeAssignments) || this.policeAssignments.length === 0) return;
     const cfg = CONFIG.POLICE_CHIEF || {};
-    const tilesPerDay = cfg.patrolTilesPerDay ?? 5.0;
+    const speedBonus = this.policeUpgrades?.interceptorCruisers ? (CONFIG.POLICE_UPGRADES?.interceptorCruisers?.patrolSpeedBonus ?? 1.5) : 0;
+    const tilesPerDay = (cfg.patrolTilesPerDay ?? 5.0) + speedBonus;
     const baseStepInterval = 1.35; // 1 in-game day = 1.35s at 1x speed (matches main.js)
     const tilesPerSec = (tilesPerDay / baseStepInterval) * speedMultiplier;
     const step = tilesPerSec * dt;
@@ -891,7 +1925,9 @@ class CityWorld {
     const stations = this.getPoliceStationsList();
     const onlineStations = stations.filter(s => s.online).length;
     const totalStations = stations.length;
-    const totalStaff = Math.max(onlineStations > 0 ? onlineStations * perStation : (totalStations > 0 ? perStation : 0), 0);
+    const rawStaff = Math.max(onlineStations > 0 ? onlineStations * perStation : (totalStations > 0 ? perStation : 0), 0);
+    const censureCut = (this.policeInfluence?.oversightPenaltyMonths || 0) > 0 ? 1 : 0;
+    const totalStaff = Math.max(rawStaff > 0 ? 1 : 0, rawStaff - censureCut);
 
     let patrolOfficers = 0;
     let investigateOfficers = 0;
@@ -930,7 +1966,8 @@ class CityWorld {
         nearest = st;
       }
     }
-    const fullDist = cfg.fullEffDist ?? 6;
+    const gridBonus = this.policeUpgrades?.dispatchGrid ? (CONFIG.POLICE_UPGRADES?.dispatchGrid?.fullEffDistBonus ?? 3) : 0;
+    const fullDist = (cfg.fullEffDist ?? 6) + gridBonus;
     const decay = cfg.effDecayPerTile ?? 0.025;
     const minEff = cfg.minEffectiveness ?? 0.25;
     let eff = Math.max(minEff, Math.min(1.0, 1.0 - Math.max(0, bestDist - fullDist) * decay));
@@ -1096,7 +2133,9 @@ class CityWorld {
     }
 
     // 5. Advance active 4-tab cases currently doing field work between Tabs 1 -> 2 -> 3
-    const stageDays = cfg.stageFieldDays || [4, 5, 5];
+    const baseStageDays = cfg.stageFieldDays || [4, 5, 5];
+    const labReduction = this.policeUpgrades?.forensicsLab ? (CONFIG.POLICE_UPGRADES?.forensicsLab?.stageDaysReduction ?? 1) : 0;
+    const stageDays = baseStageDays.map(d => Math.max(2, d - labReduction));
     if (!Array.isArray(this.policePendingCases)) this.policePendingCases = [];
     for (const c of this.policePendingCases) {
       if (c.status !== 'field_work') continue;
@@ -1140,18 +2179,2062 @@ class CityWorld {
       }
     }
 
-    // 7. Monthly Chief salary & Credibility standing tied to City Crime Control Grade
+    // 6.5 High-Crime Crisis Event: Spawn a "Most Wanted" Syndicate Boss case when city crime exceeds 45%
+    const mwThreshold = cfg.mostWantedCrimeThreshold ?? 45;
+    if ((this.stats?.avgCrime || 0) > mwThreshold && this.tickCount % 25 === 0) {
+      const hasBoss = this.policePendingCases.some(c => c.isMostWanted);
+      if (!hasBoss && this.policePendingCases.length < 6) {
+        let worstTile = null;
+        for (let y = 3; y < this.size - 3; y++) {
+          for (let x = 3; x < this.size - 3; x++) {
+            const t = this.grid[y][x];
+            if (t.building && t.building.category === 'zones' && (!worstTile || t.crime > worstTile.crime)) {
+              worstTile = t;
+            }
+          }
+        }
+        if (worstTile) {
+          const sq = this.formatSquare(worstTile.x, worstTile.y);
+          const puzzle = typeof window.buildPoliceInvestigationCase === 'function'
+            ? window.buildPoliceInvestigationCase('repeat_offender', { sector: sq, recentTemplateIds: this.policeRecentTemplates || [] })
+            : null;
+          const bossCase = {
+            id: `case_${this.policeNextId++}`,
+            assignmentId: 'most_wanted_crisis',
+            kind: 'repeat_offender',
+            isMostWanted: true,
+            title: `🚨 MOST WANTED SYNDICATE: ${puzzle ? puzzle.offenderLabel : 'Iron Ghost Kingpin'} (${sq})`,
+            offenderLabel: puzzle ? `${puzzle.offenderLabel} (Most Wanted)` : 'Most Wanted Syndicate Boss',
+            x: worstTile.x,
+            y: worstTile.y,
+            maxUnlockedStage: 1,
+            status: 'awaiting_chief',
+            fieldProgress: 0,
+            stages: puzzle ? puzzle.stages : [],
+            stage4: puzzle ? puzzle.stage4 : { arrestSummary: 'Locking up this kingpin triggers a massive 3-year -25% crackdown!', bribeOfferFlavor: 'Massive $20,000 underworld payoff—at the cost of severe 30-day crime heat.' },
+            credibilityGain: 160,
+            bribeAmount: 20000,
+            credibilityPenaltyOnBribe: 30,
+            crimeReductionRadius: 12,
+            crimeReductionPct: 0.25,
+            durationDays: 1080, // 3 years!
+            createdTick: this.tickCount
+          };
+          this.policePendingCases.push(bossCase);
+          this.addAlert(
+            `🚨 MOST WANTED CRISIS at ${sq}: City crime topped ${mwThreshold}%! Crack "${bossCase.title}" for +160 ★ & 3-yr -25% crackdown (or $20k bribe)!`,
+            'danger',
+            { x: worstTile.x, y: worstTile.y }
+          );
+        }
+      }
+    }
+
+    // 7. Monthly Chief salary & uncapped Credibility standing tied to City Crime Control Grade
     if (this.day === 1) {
       this.policeMoney = (this.policeMoney || 0) + (cfg.monthlySalary ?? 1200);
       const grade = this.stats.crimeGrade || 'B';
       let credDelta = 0;
-      if (grade === 'S') credDelta = 5;
-      else if (grade === 'A') credDelta = 3;
-      else if (grade === 'B') credDelta = 1;
-      else if (grade === 'D') credDelta = -3;
-      else if (grade === 'F') credDelta = -6;
+      if (grade === 'S') credDelta = 30;
+      else if (grade === 'A') credDelta = 20;
+      else if (grade === 'B') credDelta = 10;
+      else if (grade === 'D') credDelta = -10;
+      else if (grade === 'F') credDelta = -20;
       if (credDelta !== 0) {
-        this.policeCredibility = Math.max(0, Math.min(999, (this.policeCredibility || 0) + credDelta));
+        this.policeCredibility = Math.max(0, (this.policeCredibility || 0) + credDelta);
+      }
+    }
+  }
+
+  // ==================== AUTONOMOUS AI POLICE CHIEF (GOOD VS CORRUPT — ACTIVE WHEN PLAYER IS MAYOR OR BUSINESS MAN) ====================
+  evaluateAIPoliceStance() {
+    const chiefGood = this.aiPoliceAlignment !== 'corrupt';
+    const mayorAlign = this.getActiveMayorAlignment();
+    const bmCorruptCount = this.businessStats?.corruptCount || 0;
+    const avgCrime = this.stats?.avgCrime || 0;
+
+    if (this.playerRole === 'mayor') {
+      if (chiefGood) {
+        if (mayorAlign === 'corrupt') return 'hostile';
+        if (avgCrime >= 32) return 'watchdog';
+        return 'ally';
+      } else {
+        if (mayorAlign === 'corrupt' || this.policeInfluence?.buryCityHallTips) return 'ally';
+        if (avgCrime >= 40) return 'watchdog';
+        return 'hostile';
+      }
+    } else {
+      // Player is Business Man
+      if (chiefGood) {
+        if (bmCorruptCount > 0) return 'hostile';
+        if ((this.bmInfluence?.policeGoodwill || 0) >= 35) return 'ally';
+        return 'watchdog';
+      } else {
+        if (this.bmInfluence?.policeProtectionPact && this.bmInfluence?.policeProtectionPaid) return 'ally';
+        return 'hostile';
+      }
+    }
+  }
+
+  aiPoliceAutoAssignBeats() {
+    const stations = this.getPoliceStationsList();
+    if (stations.length === 0) return;
+    const summary = this.getPoliceStaffSummary();
+    const totalStaff = summary.totalStaff;
+    if (totalStaff <= 0) return;
+
+    const chiefGood = this.aiPoliceAlignment !== 'corrupt';
+    // Good AI Chief allocates ~65% to Patrols / ~35% Detectives; Corrupt allocates ~35% Patrols / ~65% Detectives (bribe hunting!)
+    const targetPatrols = Math.max(1, Math.round(totalStaff * (chiefGood ? 0.65 : 0.35)));
+    const targetDetectives = Math.max(0, totalStaff - targetPatrols);
+
+    // Clear broken beats if station count changed significantly
+    const curPatrol = summary.patrolOfficers;
+    const curDet = summary.investigateOfficers;
+    if (curPatrol >= targetPatrols && curDet >= targetDetectives && summary.availableStaff === 0) return;
+
+    // Collect high-crime road tiles for patrol loop waypoints
+    const roadCandidates = [];
+    for (let y = 3; y < this.size - 3; y++) {
+      for (let x = 3; x < this.size - 3; x++) {
+        const t = this.grid[y][x];
+        if (!this.isRoadSurface(t)) continue;
+        let score = t.crime || 5;
+        // Corrupt AI Chief prefers patrolling near protection-paying commercial districts
+        if (!chiefGood && this.bmInfluence?.policeProtectionPaid) {
+          for (let dy = -2; dy <= 2; dy++) {
+            for (let dx = -2; dx <= 2; dx++) {
+              const nt = this.getTile(x + dx, y + dy);
+              if (nt?.building?.ownedByPlayer) score += 18;
+            }
+          }
+        }
+        roadCandidates.push({ x, y, score });
+      }
+    }
+    roadCandidates.sort((a, b) => b.score - a.score);
+
+    // 1. Dispatch Patrol Beats up to targetPatrols
+    let neededPatrols = Math.max(0, targetPatrols - curPatrol);
+    let stIdx = 0;
+    while (neededPatrols > 0 && roadCandidates.length >= 2) {
+      const st = stations[stIdx % stations.length];
+      stIdx++;
+      const anchor = this.findStationRoadAnchor(st);
+      if (!anchor) break;
+      // Pick 2 distinct high-crime road waypoints within reasonable loop distance (4..14 tiles)
+      const nearRoads = roadCandidates.filter(r => {
+        const d = Math.hypot(r.x - anchor.x, r.y - anchor.y);
+        return d >= 4 && d <= 14;
+      });
+      if (nearRoads.length === 0) break;
+      const wp1 = nearRoads[Math.min(nearRoads.length - 1, (stIdx * 3) % Math.min(nearRoads.length, 18))];
+      const wp2 = nearRoads.find(r => Math.hypot(r.x - wp1.x, r.y - wp1.y) >= 4) || nearRoads[0];
+      const waypoints = wp2 && (wp2.x !== wp1.x || wp2.y !== wp1.y)
+        ? [{ x: wp1.x, y: wp1.y }, { x: wp2.x, y: wp2.y }]
+        : [{ x: wp1.x, y: wp1.y }];
+      const built = this.buildBeatRouteFromPoints(st, waypoints, true);
+      if (!built || built.routeTiles.length < 2) break;
+      if (!Array.isArray(this.policeAssignments)) this.policeAssignments = [];
+      const existingBeats = this.policeAssignments.filter(a => a.type === 'patrol').length;
+      const beatObj = {
+        id: `pa_${this.policeNextId++}`,
+        type: 'patrol',
+        mode: 'beat_loop',
+        name: `AI-BEAT-${existingBeats + 1}`,
+        stationX: st.x,
+        stationY: st.y,
+        stationCx: st.cx,
+        stationCy: st.cy,
+        x: built.anchor.x,
+        y: built.anchor.y,
+        waypoints,
+        routeTiles: built.routeTiles,
+        estLoopDays: built.estLoopDays,
+        avgEffPct: built.avgEffPct,
+        officers: 1,
+        cruisers: [{ routePos: 0, posX: built.anchor.x, posY: built.anchor.y, lastTileIdx: 0, trail: [] }],
+        assignedDay: this.tickCount
+      };
+      this.policeAssignments.push(beatObj);
+      this.stampCruiserSweepAt(built.anchor.x, built.anchor.y);
+      neededPatrols--;
+      if (stIdx > stations.length * 4) break;
+    }
+
+    // 2. Dispatch Detectives up to targetDetectives (targeting corrupt shops or high-crime blocks)
+    let neededDet = Math.max(0, targetDetectives - curDet);
+    let detTry = 0;
+    while (neededDet > 0 && detTry < 8) {
+      detTry++;
+      const s = this.getPoliceStaffSummary();
+      if (s.availableStaff < 1) break;
+      let target = null;
+      let bestScore = -1;
+      for (let y = 3; y < this.size - 3; y++) {
+        for (let x = 3; x < this.size - 3; x++) {
+          const t = this.grid[y][x];
+          if (!t.building || t.building.category !== 'zones') continue;
+          const alreadyDet = (this.policeAssignments || []).some(a => a.type === 'investigate' && Math.hypot(a.x - x, a.y - y) < 5);
+          if (alreadyDet) continue;
+          let sc = (t.crime || 0);
+          if (t.building.ownedByPlayer && t.building.businessEthics === 'corrupt') sc += 40;
+          if (sc > bestScore) { bestScore = sc; target = { x, y }; }
+        }
+      }
+      if (!target) break;
+      this.policeAssignments.push({
+        id: `pa_${this.policeNextId++}`,
+        type: 'investigate',
+        x: target.x,
+        y: target.y,
+        officers: 1,
+        progress: 0,
+        assignedDay: this.tickCount
+      });
+      neededDet--;
+    }
+  }
+
+  aiPoliceResolveBackgroundCases() {
+    const cfg = CONFIG.POLICE_CHIEF || {};
+    const chiefGood = this.aiPoliceAlignment !== 'corrupt';
+    const labReduction = this.policeUpgrades?.forensicsLab ? 1 : 0;
+    const cycleDays = Math.max(8, 14 - labReduction * 3);
+
+    for (const a of (this.policeAssignments || [])) {
+      if (a.type !== 'investigate') continue;
+      const { effectiveness } = this.getPoliceDistanceEffectiveness(a.x, a.y);
+      const gain = (100 / cycleDays) * (0.60 + 0.55 * effectiveness) * (1 + (Math.max(1, a.officers || 1) - 1) * 0.4);
+      a.progress = (a.progress || 0) + gain;
+      if (a.progress < 100) continue;
+      a.progress = 0;
+
+      // Realistic ~70% solve rate on 3-stage cases
+      if (Math.random() > 0.70) continue;
+
+      if (chiefGood) {
+        // Good AI Chief always JAILS -> spawns real 2-year -20% Crime Reduction Circle + earns ★ Credibility!
+        this.policeCredibility = (this.policeCredibility || 0) + 85;
+        this.policeMoralScore = (this.policeMoralScore ?? 20) + 6;
+        if (!Array.isArray(this.policeSuppressionZones)) this.policeSuppressionZones = [];
+        // Cap AI suppression zones so they stay clean
+        if (this.policeSuppressionZones.length >= 10) this.policeSuppressionZones.shift();
+        this.policeSuppressionZones.push({
+          id: `sz_${this.policeNextId++}`,
+          x: a.x,
+          y: a.y,
+          radius: cfg.repeatOffenderRadius ?? 10,
+          reductionPct: cfg.repeatOffenderCrimeReduction ?? 0.20,
+          daysRemaining: cfg.repeatOffenderDurationDays ?? 720,
+          label: `Chief ${this.policeChiefName} Crackdown`
+        });
+        // Also expose any corrupt business in radius
+        this.applyRadialEffect(a.x, a.y, 6, (nt) => {
+          if (nt.building && nt.building.ownedByPlayer && nt.building.businessEthics === 'corrupt' && !nt.building.exposedCorruptByPolice) {
+            nt.building.exposedCorruptByPolice = true;
+          }
+        });
+      } else {
+        // Corrupt AI Chief always TAKES BRIBES -> pockets $6k-$9.5k + spawns 21-day +8% local Crime Heat!
+        const tile = this.getTile(a.x, a.y);
+        const bribe = Math.round((5500 + (tile?.crime || 20) * 80) / 100) * 100;
+        this.policeMoney = (this.policeMoney || 0) + bribe;
+        this.policeMoralScore = (this.policeMoralScore ?? -20) - 6;
+        if (!Array.isArray(this.policeCrimeHeatZones)) this.policeCrimeHeatZones = [];
+        if (this.policeCrimeHeatZones.length >= 8) this.policeCrimeHeatZones.shift();
+        this.policeCrimeHeatZones.push({
+          id: `hz_${this.policeNextId++}`,
+          x: a.x,
+          y: a.y,
+          radius: 6,
+          delta: 8,
+          daysRemaining: cfg.bribeCrimeHeatDays ?? 21,
+          label: `Precinct Bribe Fallout`
+        });
+      }
+    }
+  }
+
+  stepAIPoliceInfluence() {
+    if (this.playerRole === 'police') return;
+    if (!this.policeInfluence) this.policeInfluence = this.createDefaultPoliceInfluence();
+    const pi = this.policeInfluence;
+    const chiefGood = this.aiPoliceAlignment !== 'corrupt';
+    const stance = this.evaluateAIPoliceStance();
+    this.aiPoliceStance = stance;
+    const isElectionYear = (this.year % 2 === 1);
+    const avgCrime = this.stats?.avgCrime || 0;
+
+    // 1. Buy Precinct Upgrades autonomously when flush with currency!
+    const upgs = ['interceptorCruisers', 'forensicsLab', 'dispatchGrid'];
+    for (const uid of upgs) {
+      if (this.policeUpgrades?.[uid]) continue;
+      const def = CONFIG.POLICE_UPGRADES?.[uid];
+      if (!def) continue;
+      if (chiefGood && (this.policeCredibility || 0) >= def.credCost + 300) {
+        this.buyPoliceUpgrade(uid, 'credibility');
+        break;
+      } else if (!chiefGood && (this.policeMoney || 0) >= def.cashCost + 20000) {
+        this.buyPoliceUpgrade(uid, 'funds');
+        break;
+      }
+    }
+
+    // 2. Good vs Corrupt Strategic Playbook against Player Mayor / Player Business Man
+    if (chiefGood) {
+      this.aiPoliceActivity = stance === 'ally' ? 'Supporting Public Safety' : (stance === 'hostile' ? 'Probing Corruption' : 'Dispatching Patrols');
+      // Endorse Moral Mayor when aligned & affordable
+      if (this.getActiveMayorAlignment() === 'good' && (this.policeCredibility || 0) >= 260) {
+        if (!pi.endorseMayor) this.setPoliceInfluenceToggle('endorseMayor', true);
+      } else if (pi.endorseMayor) {
+        this.setPoliceInfluenceToggle('endorseMayor', false);
+      }
+
+      // Commercial Security Escorts if Business Man is 100% Ethical & goodwill is built
+      if ((this.businessStats?.corruptCount || 0) === 0 && ((this.bmInfluence?.policeGoodwill || 0) >= 35 || this.policeCredibility >= 350)) {
+        if (!pi.commercialEscorts) this.setPoliceInfluenceToggle('commercialEscorts', true);
+      } else if (pi.commercialEscorts && (this.businessStats?.corruptCount || 0) > 0) {
+        this.setPoliceInfluenceToggle('commercialEscorts', false);
+      }
+
+      // Lobby Mayor for a New Police Station when crime > 30%
+      if (avgCrime >= 30 && (this.policeCredibility || 0) >= 1000) {
+        if (this.playerRole === 'mayor') {
+          if (!pi.aiPendingStationLobbyRequest) {
+            pi.aiPendingStationLobbyRequest = true;
+            this.addAlert(`🚓 CHIEF ${this.policeChiefName} (HONEST) LOBBIES FOR NEW STATION: City crime is ${avgCrime}%! Open Mayor's Desk -> PUBLIC SAFETY to approve or deny.`, 'warn');
+          }
+        } else {
+          this.lobbyPoliceStation('credibility');
+        }
+      }
+
+      // Investigate Corrupt Mayor (if cooldown ready)
+      if (this.getActiveMayorAlignment() === 'corrupt' && (pi.mayorActionCooldownMonths || 0) <= 0 && (this.policeCredibility || 0) >= 250) {
+        this.aiPoliceActivity = 'Investigating City Hall';
+        this.investigateMayorFromHQ(true);
+      }
+
+      // Investigate Corrupt Business Man (if player/AI has corrupt shops & cooldown ready)
+      if ((this.businessStats?.corruptCount || 0) > 0 && (pi.bizActionCooldownMonths || 0) <= 0 && (this.policeCredibility || 0) >= 180) {
+        this.aiPoliceActivity = 'Raiding Corrupt Shops';
+        this.investigateBusinessmanFromHQ(true);
+      }
+    } else {
+      // CORRUPT AI POLICE CHIEF
+      this.aiPoliceActivity = stance === 'ally' ? 'Collecting Protection' : (stance === 'hostile' ? 'Running Precinct Shakedowns' : 'Taking Street Bribes');
+      if (pi.endorseMayor) this.setPoliceInfluenceToggle('endorseMayor', false);
+      if (pi.commercialEscorts) this.setPoliceInfluenceToggle('commercialEscorts', false);
+
+      // Corrupt income pacts
+      pi.buryCityHallTips = (this.getActiveMayorAlignment() === 'corrupt');
+      if (pi.buryCityHallTips) this.policeMoney = (this.policeMoney || 0) + 2500;
+
+      // Plant Evidence on Moral Mayor in election years (or if hostile & flush with cash)
+      if (this.getActiveMayorAlignment() === 'good' && (isElectionYear || stance === 'hostile') && (pi.mayorActionCooldownMonths || 0) <= 0 && (this.policeMoney || 0) >= 22000) {
+        this.aiPoliceActivity = 'Framing City Hall';
+        this.plantEvidenceOnMayor(true);
+      }
+
+      // Shake down Business Man if NOT paying Protection Pact!
+      const payingProtection = Boolean(this.bmInfluence?.policeProtectionPact && this.bmInfluence?.policeProtectionPaid);
+      if (!payingProtection && (this.businessStats?.ownedCount || 0) > 0 && (pi.bizActionCooldownMonths || 0) <= 0 && (this.policeMoney || 0) >= 18000) {
+        this.aiPoliceActivity = 'Extorting Businesses';
+        this.plantEvidenceOnBusinessman(true);
+      }
+
+      // Corrupt Lobby for Station if flush with cash
+      if (avgCrime >= 35 && (this.policeMoney || 0) >= 60000) {
+        if (this.playerRole === 'mayor') {
+          if (!pi.aiPendingStationLobbyRequest) {
+            pi.aiPendingStationLobbyRequest = true;
+            this.addAlert(`🟣 CHIEF ${this.policeChiefName} (CORRUPT) DEMANDS NEW STATION: Open Mayor's Desk -> PUBLIC SAFETY to respond.`, 'warn');
+          }
+        } else {
+          this.lobbyPoliceStation('funds');
+        }
+      }
+    }
+
+    // 3. Election Year: AI Police Chief decides whether to Run for Mayor!
+    if (isElectionYear) {
+      const wantRunGood = chiefGood && (this.getActiveMayorAlignment() === 'corrupt' || ['D', 'F'].includes(this.stats?.crimeGrade)) && (this.policeCredibility || 0) >= 320;
+      const wantRunCorrupt = !chiefGood && this.getActiveMayorAlignment() === 'good' && (this.policeMoney || 0) >= 45000;
+      if (wantRunGood || wantRunCorrupt) {
+        if (!this.aiPoliceRunningForMayor) {
+          this.aiPoliceRunningForMayor = true;
+          this.addAlert(`🗳 ELECTION NEWS: Police Chief ${this.policeChiefName} (${chiefGood ? 'HONEST' : 'CORRUPT'}) has declared candidacy for Mayor!`, 'warn');
+        }
+        this.aiPoliceActivity = 'Running for Mayor!';
+        const cat = chiefGood ? 'moral' : 'corrupt';
+        if (!this.policeActiveCampaignOptions) this.policeActiveCampaignOptions = {};
+        if (!this.policeCampaignMonthsActive) this.policeCampaignMonthsActive = {};
+        for (const opt of this.getPoliceCampaignOptions()) {
+          if (opt.category !== cat) {
+            this.policeActiveCampaignOptions[opt.id] = false;
+            continue;
+          }
+          const canAfford = opt.currency === 'credibility'
+            ? (this.policeCredibility || 0) >= opt.cost + 80
+            : (this.policeMoney || 0) >= opt.cost + 12000;
+          if (canAfford) {
+            if (opt.currency === 'credibility') this.policeCredibility -= opt.cost;
+            else this.policeMoney -= opt.cost;
+            this.policeActiveCampaignOptions[opt.id] = true;
+            this.policeCampaignMonthsActive[opt.id] = (this.policeCampaignMonthsActive[opt.id] || 0) + 1;
+          } else {
+            this.policeActiveCampaignOptions[opt.id] = false;
+          }
+        }
+      } else {
+        this.aiPoliceRunningForMayor = false;
+      }
+    } else {
+      this.aiPoliceRunningForMayor = false;
+    }
+  }
+
+  stepAIPoliceChief() {
+    if (this.playerRole === 'police') return;
+    const cfg = CONFIG.POLICE_CHIEF || {};
+
+    // 1. Decrement 7-day patrol timers, 2-yr suppression zones, and crime heat zones!
+    if (!this.policeTilePatrol) this.policeTilePatrol = {};
+    for (const key of Object.keys(this.policeTilePatrol)) {
+      const entry = this.policeTilePatrol[key];
+      entry.daysLeft = (entry.daysLeft || 0) - 1;
+      if (entry.daysLeft <= 0) delete this.policeTilePatrol[key];
+    }
+    if (Array.isArray(this.policeSuppressionZones)) {
+      for (let i = this.policeSuppressionZones.length - 1; i >= 0; i--) {
+        this.policeSuppressionZones[i].daysRemaining = (this.policeSuppressionZones[i].daysRemaining || 0) - 1;
+        if (this.policeSuppressionZones[i].daysRemaining <= 0) this.policeSuppressionZones.splice(i, 1);
+      }
+    }
+    if (Array.isArray(this.policeCrimeHeatZones)) {
+      for (let i = this.policeCrimeHeatZones.length - 1; i >= 0; i--) {
+        this.policeCrimeHeatZones[i].daysRemaining = (this.policeCrimeHeatZones[i].daysRemaining || 0) - 1;
+        if (this.policeCrimeHeatZones[i].daysRemaining <= 0) this.policeCrimeHeatZones.splice(i, 1);
+      }
+    }
+
+    // 2. Keep Patrol Beats & Detectives deployed automatically
+    if (this.tickCount <= 2 || this.tickCount % 15 === 0) {
+      this.aiPoliceAutoAssignBeats();
+    }
+
+    // 3. Resolve background detective cases daily
+    this.aiPoliceResolveBackgroundCases();
+
+    // 4. Monthly salary, crime-grade credibility, and inter-role strategic playbook
+    if (this.day === 1) {
+      this.policeMoney = (this.policeMoney || 0) + (cfg.monthlySalary ?? 1200);
+      const grade = this.stats?.crimeGrade || 'B';
+      const credDelta = grade === 'S' ? 30 : (grade === 'A' ? 20 : (grade === 'B' ? 10 : (grade === 'D' ? -10 : (grade === 'F' ? -20 : 0))));
+      if (credDelta !== 0) this.policeCredibility = Math.max(0, (this.policeCredibility || 0) + credDelta);
+      this.stepAIPoliceInfluence();
+    }
+  }
+
+  // ==================== WILD CARD JOURNALIST & AUTONOMOUS AI JOURNALIST ("<CITY NAME> NEWS") ====================
+  resetJournalistState() {
+    const cfg = CONFIG.JOURNALIST || {};
+    this.journalistMoney = cfg.startingFunds ?? 2500;
+    this.journalistTrust = cfg.startingTrust ?? 100;
+    this.journalistMoralScore = 10;
+    this.journalistNetworkTier = 1;
+    this.journalistLeads = [];
+    this.journalistActiveStories = [];
+    this.journalistReadyStories = [];
+    this.journalistPublishedStories = [];
+    this.journalistLastEditionDay = -999;
+    this.journalistInfluence = this.createDefaultJournalistInfluence();
+  }
+
+  getJournalistAlignment() {
+    if (this.playerRole !== 'journalist') {
+      return this.aiJournalistAlignment === 'corrupt' ? 'corrupt' : 'good';
+    }
+    return (this.journalistMoralScore ?? 10) < 0 ? 'corrupt' : 'good';
+  }
+
+  getJournalistNetworkDef() {
+    const tiers = CONFIG.JOURNALIST?.networkTiers || [
+      { tier: 1, name: 'Street Freelancer Desk', trustMult: 1.0, cashMult: 1.0, credCost: 0, cashCost: 0 }
+    ];
+    const t = Math.max(1, Math.min(tiers.length, this.journalistNetworkTier || 1));
+    return tiers[t - 1];
+  }
+
+  isMediaMogulUnlocked() {
+    const cfg = CONFIG.JOURNALIST || {};
+    const trustReq = cfg.mogulTrust ?? 30000;   // 3x 10,000 ★ Trust pivot threshold
+    const cashReq = cfg.mogulCash ?? 1500000;   // 3x $500,000 Cash pivot threshold
+    return (this.journalistTrust || 0) >= trustReq || (this.journalistMoney || 0) >= cashReq;
+  }
+
+  findNewsHQ() {
+    for (let y = 0; y < this.size; y++) {
+      for (let x = 0; x < this.size; x++) {
+        const b = this.grid[y][x]?.building;
+        if (b && b.id === 'news_hq' && (!b.size || b.size === 1 || b.isOrigin)) {
+          return { x, y, originX: x, originY: y, cx: x + 0.5, cy: y + 0.5, size: b.size || 2 };
+        }
+      }
+    }
+    const cx = Math.floor(this.size / 2);
+    const cy = Math.floor(this.size / 2);
+    return { x: cx + 1, y: cy - 2, originX: cx + 1, originY: cy - 2, cx: cx + 1.5, cy: cy - 1.5, size: 2 };
+  }
+
+  pickRandomJournalistName(exclude = '') {
+    const pool = ['Sloane', 'Vega', 'Reyes', 'Kerr', 'Mendez', 'Hale', 'Park', 'Quill', 'Kessler', 'Lane'];
+    const filtered = pool.filter(n => n.toLowerCase() !== String(exclude || '').toLowerCase());
+    return filtered[Math.floor(Math.random() * filtered.length)] || 'Sloane';
+  }
+
+  // Qualitative direction-of-travel indicator for the Journalist (never reveals exact % or cap!)
+  getJournalistImpactTrend(topic) {
+    const ji = this.journalistInfluence || {};
+    if (topic === 'mayor') {
+      const v = Number(ji.stackedMayorVoteMod) || 0;
+      if (v >= 0.15) return { label: '▲▲ SURGING', color: '#4ade80', dir: 1 };
+      if (v > 0.001) return { label: '▲ RISING', color: '#86efac', dir: 1 };
+      if (v <= -0.15) return { label: '▼▼ UNDER FIRE', color: '#f43f5e', dir: -1 };
+      if (v < -0.001) return { label: '▼ SLIPPING', color: '#fb923c', dir: -1 };
+      return { label: '— STEADY', color: '#94a3b8', dir: 0 };
+    }
+    if (topic === 'businessman') {
+      const v = Number(ji.stackedBizNetIncomeMod) || 0;
+      if (v >= 0.15) return { label: '▲▲ THRIVING', color: '#4ade80', dir: 1 };
+      if (v > 0.001) return { label: '▲ RISING', color: '#86efac', dir: 1 };
+      if (v <= -0.15) return { label: '▼▼ SQUEEZED', color: '#f43f5e', dir: -1 };
+      if (v < -0.001) return { label: '▼ PRESSURED', color: '#fb923c', dir: -1 };
+      return { label: '— STEADY', color: '#94a3b8', dir: 0 };
+    }
+    // Crime beat: negative mod = crime falling (good), positive mod = crime rising (bad)
+    const v = Number(ji.stackedCrimeMod) || 0;
+    if (v <= -0.15) return { label: '▼▼ FALLING', color: '#4ade80', dir: -1 };
+    if (v < -0.001) return { label: '▼ COOLING', color: '#86efac', dir: -1 };
+    if (v >= 0.15) return { label: '▲▲ SPIKING', color: '#f43f5e', dir: 1 };
+    if (v > 0.001) return { label: '▲ CREEPING UP', color: '#fb923c', dir: 1 };
+    return { label: '— STEADY', color: '#94a3b8', dir: 0 };
+  }
+
+  // Silently compress stacked base modifiers on Jan 1 to max ±0.09 (quantized to 0, ±0.03, ±0.06, ±0.09)
+  applyAnnualJournalistStoryImpactDecay() {
+    if (!this.journalistInfluence) this.journalistInfluence = this.createDefaultJournalistInfluence();
+    const ji = this.journalistInfluence;
+    const cap = CONFIG.JOURNALIST?.storyImpactCap ?? 0.30;
+    const step = CONFIG.JOURNALIST?.storyImpactStep ?? 0.03;
+    const compress = (raw) => {
+      const clamped = Math.max(-cap, Math.min(cap, Number(raw) || 0));
+      if (Math.abs(clamped) < 0.001) return 0;
+      const quantizedSteps = Math.round((Math.abs(clamped) / cap) * 3); // 0, 1, 2, or 3
+      return Number((Math.sign(clamped) * quantizedSteps * step).toFixed(2));
+    };
+    ji.stackedMayorVoteMod = compress(ji.stackedMayorVoteMod);
+    ji.stackedBizNetIncomeMod = compress(ji.stackedBizNetIncomeMod);
+    ji.stackedCrimeMod = compress(ji.stackedCrimeMod);
+  }
+
+  getTileFootprintRoadAccess(ox, oy, size = 1) {
+    for (let dy = 0; dy < size; dy++) {
+      for (let dx = 0; dx < size; dx++) {
+        const tx = ox + dx;
+        const ty = oy + dy;
+        const nbs = [[tx, ty - 1], [tx, ty + 1], [tx - 1, ty], [tx + 1, ty]];
+        for (const [nx, ny] of nbs) {
+          const nt = this.getTile(nx, ny);
+          if (this.isRoadSurface(nt)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  getBuildingDisplayLabel(tile) {
+    if (!tile || !tile.building) return 'City Block';
+    const b = tile.building;
+    if (b.id === 'city_hall') return 'City Hall';
+    if (b.id === 'police') return 'Metrovale Police Station';
+    if (b.id === 'news_hq') return `${this.cityName || 'Metrovale'} News HQ`;
+    const def = CONFIG.TOOLS[b.id];
+    if (b.category === 'zones') {
+      const zLvl = CONFIG.ZONE_LEVELS[b.zoneType]?.[b.level];
+      return zLvl?.name || def?.name || 'District Building';
+    }
+    return def?.name || b.id;
+  }
+
+  // Roll random clue count for each stage: Clue 1 = 3..5, Clue 2 = 2..4, Finish (Step 3) = 1..2
+  rollJournalistStageCount(step = 1) {
+    const ranges = CONFIG.JOURNALIST?.storyStageRanges || { 1: [3, 5], 2: [2, 4], 3: [1, 2] };
+    const [minC, maxC] = ranges[step] || [1, 2];
+    return minC + Math.floor(Math.random() * (maxC - minC + 1));
+  }
+
+  // Pick a distinct, road-accessible building for a Journalist story beat & stage,
+  // encouraging spatial spread away from sibling hotspots in the same stage
+  pickJournalistHotspotTile(topic, step = 1, excludeKeys = new Set(), spreadAnchors = [], itemLabel = null) {
+    const seen = new Set();
+    const preferred = [];
+    const fallback = [];
+    const anchors = Array.isArray(spreadAnchors) ? spreadAnchors : (spreadAnchors ? [spreadAnchors] : []);
+
+    for (let y = 0; y < this.size; y++) {
+      for (let x = 0; x < this.size; x++) {
+        const t = this.grid[y][x];
+        if (!t || !t.building) continue;
+        const b = t.building;
+        if (this.isRoadSurface(t) || b.id === 'news_hq' || b.id === 'water_pipe' || b.id === 'powerline_above' || b.id === 'powerline_under' || b.id === 'monorail') continue;
+        const ox = b.originX ?? x;
+        const oy = b.originY ?? y;
+        const key = `${ox},${oy}`;
+        if (seen.has(key) || excludeKeys.has(key)) continue;
+        seen.add(key);
+
+        const size = b.size || 1;
+        if (!this.getTileFootprintRoadAccess(ox, oy, size)) continue;
+
+        const originTile = this.getTile(ox, oy) || t;
+        let score = Math.random() * 18;
+
+        // Encourage random spatial spread across distinct neighborhoods instead of clumping
+        if (anchors.length > 0) {
+          let minD = Infinity;
+          for (const a of anchors) {
+            const d = Math.hypot(ox - a.x, oy - a.y);
+            if (d < minD) minD = d;
+          }
+          if (minD >= 6) score += 22;
+          else if (minD >= 4) score += 10;
+          else if (minD < 3) score -= 28;
+        }
+
+        let isTopicMatch = false;
+        if (topic === 'mayor') {
+          if (step === 3 && b.id === 'city_hall') { isTopicMatch = true; score += 65; }
+          else if (step === 3 && (b.category === 'civic' || b.category === 'utilities')) { isTopicMatch = true; score += 32; }
+          else if (step === 2 && (b.category === 'civic' || b.category === 'utilities' || (b.category === 'zones' && b.zoneType === 'comm'))) { isTopicMatch = true; score += 20; }
+          else if (b.category === 'civic' || b.id === 'city_hall' || b.category === 'utilities') { isTopicMatch = true; score += 18; }
+          else if (b.category === 'zones' && (b.zoneType === 'res' || !originTile.powered || !originTile.watered)) { isTopicMatch = true; score += 18; }
+        } else if (topic === 'businessman') {
+          if (b.category === 'zones' && (b.zoneType === 'comm' || b.zoneType === 'ind')) {
+            isTopicMatch = true;
+            score += 20;
+            if (b.ownedByPlayer) score += (step === 3 ? 42 : (step === 2 ? 18 : 10));
+            if (step === 2 && (originTile.pollution || 0) >= 20) score += 12;
+            if (step === 3 && (b.level || 1) >= 3) score += 14;
+          }
+        } else if (topic === 'crime') {
+          if (step === 3 && b.id === 'police') { isTopicMatch = true; score += 65; }
+          else if ((originTile.crime || 0) >= 18 || b.id === 'police') {
+            isTopicMatch = true;
+            score += 18 + Math.min(28, originTile.crime || 0) * 0.65;
+          } else if (b.category === 'zones') {
+            isTopicMatch = true;
+            score += 10;
+          }
+        }
+
+        const cand = { x: ox, y: oy, originX: ox, originY: oy, size, coordKey: key, tile: originTile, score };
+        if (isTopicMatch) preferred.push(cand);
+        else fallback.push(cand);
+      }
+    }
+
+    const pool = preferred.length > 0 ? preferred : fallback;
+    if (pool.length === 0) return null;
+    pool.sort((a, b) => b.score - a.score);
+    // Keep top candidate for Stage 3's signature landmark, add playful randomness for Steps 1 & 2
+    const topK = (step === 3 && anchors.length === 0) ? 1 : Math.min(6, pool.length);
+    const chosen = pool[Math.floor(Math.random() * topK)];
+    const beatDef = CONFIG.JOURNALIST?.storyBeats?.[topic] || {};
+    const stepHint = (beatDef.steps && beatDef.steps[step - 1]) || 'Follow the investigative trail on this block.';
+    const defaultItems = beatDef.stageItems?.[step] || ['Story Lead'];
+    const resolvedLabel = itemLabel || defaultItems[Math.floor(Math.random() * defaultItems.length)];
+
+    return {
+      x: chosen.originX,
+      y: chosen.originY,
+      originX: chosen.originX,
+      originY: chosen.originY,
+      size: chosen.size,
+      coordKey: chosen.coordKey,
+      sq: this.formatSquare(chosen.originX, chosen.originY),
+      buildingName: this.getBuildingDisplayLabel(chosen.tile),
+      itemLabel: resolvedLabel,
+      cluePrompt: stepHint
+    };
+  }
+
+  // Pick a spread-out batch of N distinct themed hotspots for Stage 1 (3-5), Stage 2 (2-4), or Finish (1-2)
+  pickJournalistHotspotBatch(topic, step, count, excludeKeys = new Set()) {
+    const beatDef = CONFIG.JOURNALIST?.storyBeats?.[topic] || {};
+    const poolLabels = (beatDef.stageItems?.[step] || ['Story Lead']).slice();
+    // Shuffle themed item labels so each hotspot in the batch gets a distinct clue name
+    for (let i = poolLabels.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [poolLabels[i], poolLabels[j]] = [poolLabels[j], poolLabels[i]];
+    }
+
+    const batch = [];
+    const localExclude = new Set(excludeKeys);
+    const anchors = [];
+    for (let i = 0; i < count; i++) {
+      const label = poolLabels[i % poolLabels.length] || `Clue Lead #${i + 1}`;
+      const hs = this.pickJournalistHotspotTile(topic, step, localExclude, anchors, label);
+      if (!hs) break;
+      batch.push(hs);
+      localExclude.add(hs.coordKey);
+      anchors.push({ x: hs.originX, y: hs.originY });
+    }
+    return batch;
+  }
+
+  createJournalistStoryChain(topic, excludeKeys = new Set()) {
+    const cfg = CONFIG.JOURNALIST || {};
+    const beatDef = cfg.storyBeats?.[topic] || { topic, label: 'City Beat', icon: '📰', color: '#38bdf8', titles: ['Investigative Report'] };
+    const stage1Count = this.rollJournalistStageCount(1);
+    const hotspots = this.pickJournalistHotspotBatch(topic, 1, stage1Count, excludeKeys);
+    if (hotspots.length === 0) return null;
+
+    const titles = beatDef.titles || ['City Investigation'];
+    const title = titles[Math.floor(Math.random() * titles.length)];
+    return {
+      id: `story_${this.policeNextId++}`,
+      topic,
+      beatLabel: beatDef.label,
+      icon: beatDef.icon || '📰',
+      color: beatDef.color || '#38bdf8',
+      title,
+      step: 1,
+      totalSteps: 3,
+      stepTargetCount: hotspots.length,
+      stepCollectedCount: 0,
+      currentHotspots: hotspots,
+      currentHotspot: hotspots[0] || null,
+      cluesCollected: [],
+      startedDay: this.tickCount,
+      baseTrust: cfg.storyBaseTrust ?? 260,
+      baseCash: cfg.storyBaseCash ?? 15000
+    };
+  }
+
+  ensureJournalistActiveStories() {
+    if (!Array.isArray(this.journalistActiveStories)) this.journalistActiveStories = [];
+    if (!Array.isArray(this.journalistReadyStories)) this.journalistReadyStories = [];
+    const topics = ['mayor', 'businessman', 'crime'];
+
+    // Validate & migrate existing active stories (including legacy single-hotspot saves!)
+    const usedKeys = new Set();
+    for (const st of this.journalistActiveStories) {
+      if (!st) continue;
+      const stepNum = st.step || 1;
+      if (!Array.isArray(st.currentHotspots) || st.currentHotspots.length === 0) {
+        // Migrate legacy save or refill empty stage cleanly
+        const targetN = this.rollJournalistStageCount(stepNum);
+        const visited = new Set([...usedKeys, ...(st.cluesCollected || []).map(c => c.coordKey)]);
+        const batch = this.pickJournalistHotspotBatch(st.topic, stepNum, targetN, visited);
+        st.currentHotspots = batch;
+        st.stepTargetCount = batch.length;
+        st.stepCollectedCount = 0;
+      } else {
+        // Ensure target counts exist and re-anchor any demolished building cleanly
+        if (!st.stepTargetCount || st.stepTargetCount < st.currentHotspots.length) {
+          st.stepTargetCount = (st.stepCollectedCount || 0) + st.currentHotspots.length;
+        }
+        if (typeof st.stepCollectedCount !== 'number') st.stepCollectedCount = 0;
+        const anchors = st.currentHotspots.map(h => ({ x: h.originX ?? h.x, y: h.originY ?? h.y }));
+        for (let i = 0; i < st.currentHotspots.length; i++) {
+          const hs = st.currentHotspots[i];
+          const t = hs ? this.getTile(hs.originX ?? hs.x, hs.originY ?? hs.y) : null;
+          if (!t || !t.building || this.isRoadSurface(t)) {
+            const visited = new Set([
+              ...usedKeys,
+              ...(st.cluesCollected || []).map(c => c.coordKey),
+              ...st.currentHotspots.filter(Boolean).map(h => h.coordKey)
+            ]);
+            const fresh = this.pickJournalistHotspotTile(st.topic, stepNum, visited, anchors, hs?.itemLabel);
+            if (fresh) st.currentHotspots[i] = fresh;
+          }
+        }
+      }
+      st.currentHotspots = st.currentHotspots.filter(Boolean);
+      st.currentHotspot = st.currentHotspots[0] || null;
+      for (const hs of st.currentHotspots) {
+        if (hs?.coordKey) usedKeys.add(hs.coordKey);
+      }
+    }
+
+    // Ensure 1 active story chain per beat topic (City Hall Beat, Corporate Beat, Precinct & Street Beat)
+    for (const topic of topics) {
+      const exists = this.journalistActiveStories.some(s => s && s.topic === topic);
+      if (!exists) {
+        const chain = this.createJournalistStoryChain(topic, usedKeys);
+        if (chain) {
+          this.journalistActiveStories.push(chain);
+          for (const hs of (chain.currentHotspots || [])) {
+            if (hs?.coordKey) usedKeys.add(hs.coordKey);
+          }
+        }
+      }
+    }
+    return this.journalistActiveStories;
+  }
+
+  // Returns { story, hotspot, hotspotIndex } if tile matches any active hotspot across all 3 beats
+  findActiveHotspotMatch(tile) {
+    if (!tile || !tile.building) return null;
+    this.ensureJournalistActiveStories();
+    const b = tile.building;
+    const ox = b.originX ?? tile.x;
+    const oy = b.originY ?? tile.y;
+    const key = `${ox},${oy}`;
+    for (const st of this.journalistActiveStories) {
+      const list = st?.currentHotspots || [];
+      const idx = list.findIndex(h => h && h.coordKey === key);
+      if (idx >= 0) {
+        return { story: st, hotspot: list[idx], hotspotIndex: idx };
+      }
+    }
+    return null;
+  }
+
+  getActiveHotspotAtTile(tile) {
+    const m = this.findActiveHotspotMatch(tile);
+    return m ? m.story : null;
+  }
+
+  getJournalistStageLabel(step = 1) {
+    if (step === 1) return 'CLUE 1';
+    if (step === 2) return 'CLUE 2';
+    return 'FINAL PROOF';
+  }
+
+  // Evaluate whether a tile on the street or map is an active Story Chain Hotspot
+  evaluateTileScoop(tile) {
+    const match = this.findActiveHotspotMatch(tile);
+    if (!match) return null;
+    const { story, hotspot: hs } = match;
+    const stageLbl = this.getJournalistStageLabel(story.step || 1);
+    const found = story.stepCollectedCount || 0;
+    const needed = story.stepTargetCount || (story.currentHotspots?.length || 1);
+    return {
+      storyId: story.id,
+      topic: story.topic,
+      step: story.step,
+      totalSteps: story.totalSteps || 3,
+      stepCollectedCount: found,
+      stepTargetCount: needed,
+      itemLabel: hs.itemLabel || 'Story Lead',
+      coordKey: hs.coordKey,
+      x: hs.originX,
+      y: hs.originY,
+      color: story.color || '#38bdf8',
+      icon: story.icon || '🔍',
+      badge: `${story.icon || '🔍'} ${stageLbl} (${found}/${needed}) • ${hs.itemLabel || 'LEAD'}`,
+      title: `${story.title} (${story.beatLabel})`,
+      detail: hs.cluePrompt
+    };
+  }
+
+  // Snapshot the verified truth ('moral' or 'corrupt') of the target beat when finishing the investigation
+  getBeatVerifiedTruth(topic) {
+    if (topic === 'mayor') {
+      return this.getActiveMayorAlignment() === 'corrupt' ? 'corrupt' : 'moral';
+    }
+    if (topic === 'businessman') {
+      return this.aiBusinessmanAlignment === 'corrupt' ? 'corrupt' : 'moral';
+    }
+    return this.getPoliceAlignment() === 'corrupt' ? 'corrupt' : 'moral';
+  }
+
+  // Investigate an active Story Hotspot (Clue 1: 3-5 leads -> Clue 2: 2-4 leads -> Finish: 1-2 proofs). ZERO reward until published!
+  investigateJournalistHotspot(tile) {
+    const cfg = CONFIG.JOURNALIST || {};
+    const maxReady = cfg.maxReadyStories ?? 10;
+    this.ensureJournalistActiveStories();
+    const match = this.findActiveHotspotMatch(tile);
+    if (!match) {
+      return { ok: false, reason: 'No active story clue on this block. Check your 2D Beat Maps (1: City Hall, 2: Corporate, 3: Precinct & Street)!' };
+    }
+
+    const { story, hotspot: hs, hotspotIndex } = match;
+    const stepNum = story.step || 1;
+    const total = story.totalSteps || 3;
+    const isFinalPick = stepNum >= total && (story.currentHotspots?.length || 0) <= 1;
+
+    if (isFinalPick && (this.journalistReadyStories || []).length >= maxReady) {
+      return {
+        ok: false,
+        reason: `Newsroom Publishing Queue is full (${maxReady}/${maxReady})! Return to ${this.cityName} News HQ to publish a completed story first.`
+      };
+    }
+
+    // Record collected clue (NO currency awarded on pickup!)
+    if (!Array.isArray(story.cluesCollected)) story.cluesCollected = [];
+    story.cluesCollected.push({
+      step: stepNum,
+      x: hs.originX,
+      y: hs.originY,
+      coordKey: hs.coordKey,
+      sq: hs.sq,
+      buildingName: hs.buildingName,
+      itemLabel: hs.itemLabel || 'Story Lead',
+      note: hs.cluePrompt
+    });
+
+    story.currentHotspots.splice(hotspotIndex, 1);
+    story.stepCollectedCount = (story.stepCollectedCount || 0) + 1;
+    story.currentHotspot = story.currentHotspots[0] || null;
+
+    const stageLbl = this.getJournalistStageLabel(stepNum);
+
+    // 1. More hotspots remain in the current stage
+    if (story.currentHotspots.length > 0) {
+      const rem = story.currentHotspots.length;
+      const msg = `${story.icon} ${stageLbl} (${story.stepCollectedCount}/${story.stepTargetCount}): Logged "${hs.itemLabel || 'Lead'}" — ${rem} more left on ${story.beatLabel}!`;
+      this.addAlert(msg, 'info', { x: story.currentHotspots[0].originX, y: story.currentHotspots[0].originY });
+      return { ok: true, completed: false, stageAdvanced: false, story, remaining: rem, message: msg };
+    }
+
+    // 2. Stage completed and moving to Clue 2 (2-4 leads) or Final Proof (1-2 proofs)
+    if (stepNum < total) {
+      const nextStep = stepNum + 1;
+      const nextCount = this.rollJournalistStageCount(nextStep);
+      const exclude = new Set(story.cluesCollected.map(c => c.coordKey));
+      for (const other of this.journalistActiveStories) {
+        if (other && other.id !== story.id) {
+          for (const oh of (other.currentHotspots || [])) {
+            if (oh?.coordKey) exclude.add(oh.coordKey);
+          }
+        }
+      }
+      const nextBatch = this.pickJournalistHotspotBatch(story.topic, nextStep, nextCount, exclude);
+      story.step = nextStep;
+      story.stepTargetCount = nextBatch.length;
+      story.stepCollectedCount = 0;
+      story.currentHotspots = nextBatch;
+      story.currentHotspot = nextBatch[0] || null;
+
+      const nextStageLbl = this.getJournalistStageLabel(nextStep);
+      const msg = nextStep === 2
+        ? `${story.icon} CLUE 1 COMPLETE! ${nextStageLbl} unlocked — find ${nextBatch.length} corroborating leads on the ${story.beatLabel} map!`
+        : `${story.icon} CLUE 2 COMPLETE! ${nextStageLbl} unlocked — find ${nextBatch.length} final proof${nextBatch.length === 1 ? '' : 's'} on the ${story.beatLabel} map to finish "${story.title}"!`;
+      this.addAlert(msg, 'info', nextBatch[0] ? { x: nextBatch[0].originX, y: nextBatch[0].originY } : null);
+      return { ok: true, completed: false, stageAdvanced: true, story, nextHotspots: nextBatch, message: msg };
+    }
+
+    // 3. Final Proof stage finished -> Story Complete and ready to publish individually at News HQ!
+    const truth = this.getBeatVerifiedTruth(story.topic);
+    const targetName = story.topic === 'mayor'
+      ? `Mayor ${this.mayorName || 'Charles'}`
+      : (story.topic === 'businessman' ? `Executive ${this.businessmanName || 'Vance'}` : `Chief ${this.policeChiefName || 'Mercer'}`);
+    const clueTotal = story.cluesCollected.length;
+
+    const findingText = truth === 'corrupt'
+      ? (story.topic === 'mayor'
+          ? `${clueTotal}-clue investigation uncovers backroom favors & corruption around ${targetName}.`
+          : (story.topic === 'businessman'
+              ? `${clueTotal}-clue corporate audit reveals shady books & exploitative practices under ${targetName}.`
+              : `${clueTotal}-clue street investigation uncovers compromised policing & backroom deals under ${targetName}.`))
+      : (story.topic === 'mayor'
+          ? `${clueTotal}-clue verification confirms clean books & honest civic leadership by ${targetName}.`
+          : (story.topic === 'businessman'
+              ? `${clueTotal}-clue corporate audit confirms ethical operations & fair practices by ${targetName}.`
+              : `${clueTotal}-clue street check confirms honest patrols & clean enforcement by ${targetName}.`));
+
+    const completedStory = {
+      id: story.id,
+      topic: story.topic,
+      beatLabel: story.beatLabel,
+      icon: story.icon,
+      color: story.color,
+      title: story.title,
+      targetName,
+      targetTruth: truth, // 'moral' | 'corrupt'
+      isExclusive: false,
+      findingSummary: findingText,
+      clues: story.cluesCollected.slice(),
+      completedDay: this.tickCount,
+      baseTrust: story.baseTrust ?? (cfg.storyBaseTrust ?? 260),
+      baseCash: story.baseCash ?? (cfg.storyBaseCash ?? 15000)
+    };
+
+    if (!Array.isArray(this.journalistReadyStories)) this.journalistReadyStories = [];
+    this.journalistReadyStories.unshift(completedStory);
+    this.journalistActiveStories = this.journalistActiveStories.filter(s => s && s.id !== story.id);
+    this.ensureJournalistActiveStories();
+
+    const doneMsg = `📰 STORY READY (${clueTotal} clues): "${completedStory.title}" — Verified ${truth === 'corrupt' ? 'CORRUPTION FOUND' : 'CLEAN / MORAL'}! Return to ${this.cityName} News HQ to publish.`;
+    this.addAlert(doneMsg, 'combo');
+    return { ok: true, completed: true, completedStory, message: doneMsg };
+  }
+
+  captureStreetScoop(tile) {
+    return this.investigateJournalistHotspot(tile);
+  }
+
+  // Check whether the Journalist can interview a given AI leader this year (once per year per role)
+  canInterviewAINPC(roleKey) {
+    const cfg = CONFIG.JOURNALIST || {};
+    const maxReady = cfg.maxReadyStories ?? 10;
+    if (!Array.isArray(this.journalistReadyStories)) this.journalistReadyStories = [];
+    if (!this.journalistInfluence) this.journalistInfluence = this.createDefaultJournalistInfluence();
+    if (!this.journalistInfluence.lastInterviewYear) {
+      this.journalistInfluence.lastInterviewYear = { mayor: -1, businessman: -1, police: -1 };
+    }
+    const roleNames = {
+      mayor: `Mayor ${this.mayorName || 'Charles'}`,
+      businessman: `Executive ${this.businessmanName || 'Vance'}`,
+      police: `Chief ${this.policeChiefName || 'Mercer'}`
+    };
+    const targetName = roleNames[roleKey] || 'this official';
+    if (this.journalistInfluence.lastInterviewYear[roleKey] === this.year) {
+      return {
+        ok: false,
+        alreadyThisYear: true,
+        reason: `You already interviewed ${targetName} in ${this.year}. You can only interview each leader once per year (next available in ${this.year + 1}).`
+      };
+    }
+    if (this.journalistReadyStories.length >= maxReady) {
+      return {
+        ok: false,
+        notebookFull: true,
+        reason: `Newsroom Publishing Queue is full (${maxReady}/${maxReady})! Return to ${this.cityName} News HQ to publish a story first.`
+      };
+    }
+    return { ok: true, targetName };
+  }
+
+  // Generate a 3-round investigative street interview for Mayor, Business Man, or Police Chief:
+  // Round 1: 2 of 3 questions succeed | Round 2: 2 of 3 succeed | Round 3: 1 of 3 succeeds.
+  // Never reveals pass/fail mid-interview — only at the end!
+  generateJournalistInterviewSession(roleKey) {
+    const shuffle = (arr) => {
+      const copy = arr.slice();
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    };
+
+    const city = this.cityName || 'Metrovale';
+    const mayorName = this.mayorName || 'Charles';
+    const bmName = this.businessmanName || 'Vance';
+    const chiefName = this.policeChiefName || 'Mercer';
+    const bs = this.businessStats || {};
+    const grade = this.stats?.crimeGrade || 'B';
+    const morale = this.stats?.avgMorale ?? this.stats?.morale ?? 80;
+
+    if (roleKey === 'mayor') {
+      const align = this.getActiveMayorAlignment();
+      const isCorrupt = align === 'corrupt';
+      const scenarios = [
+        {
+          opening: `"I have two minutes before a council briefing, reporter. ${city} is moving forward and my office stands behind every decision on the ledger."`,
+          cue: `Mayor ${mayorName} is gripping a thick budget binder with sticky notes protruding from the municipal contracts section.`,
+          rounds: [
+            {
+              prompt: 'Opening Angle — How do you open the conversation to get them talking about City Hall operations?',
+              cue: `Notice how Mayor ${mayorName} immediately referenced "the ledger" and municipal priorities (Income Tax ${this.taxRate}%, Corp Tax ${this.corpTaxRate ?? 5}%).`,
+              options: [
+                {
+                  label: 'Ask about the city tax balance and public funding priorities',
+                  detail: 'Frame it around how the budget serves neighborhoods and local growth.',
+                  isCorrect: true,
+                  reply: `"Look, balancing ${this.taxRate}% income tax with ${this.corpTaxRate ?? 5}% corporate tax is never simple. People think City Hall prints money, when half the job is managing who shows up to those private budget meetings."`
+                },
+                {
+                  label: 'Ask about the contracts binder tucked under their arm',
+                  detail: 'Reference the municipal vendor reviews currently circulating City Hall.',
+                  isCorrect: true,
+                  reply: `"Every contractor in ${city} wants priority review. Between ${bmName}'s proposals and infrastructure bids, my desk never clears—and not everyone plays by the textbook."`
+                },
+                {
+                  label: 'Ask a fluff question about their favorite city park',
+                  detail: 'Keep it light and personal to ease into small talk.',
+                  isCorrect: false,
+                  reply: `"Oh, every park in ${city} is a treasure! Citizens love our green spaces. Anyway, my staff is signaling—let's keep moving."`
+                }
+              ]
+            },
+            {
+              prompt: 'Follow-Up Press — Narrow down how City Hall handles outside pressure and oversight.',
+              cue: `Mayor ${mayorName}'s tone shifts whenever private meetings, donors, or public approval (${morale}%) come up.`,
+              options: [
+                {
+                  label: 'Press on who actually gets closed-door meetings before policy votes',
+                  detail: 'Ask how business leaders and campaign backers get on the Mayor\'s calendar.',
+                  isCorrect: true,
+                  reply: `"Everyone asks for a hearing. Some weeks it's civic groups, other weeks it's ${bmName}'s people or precinct brass. You learn fast who keeps promises and who only shows up in election years."`
+                },
+                {
+                  label: 'Ask how they respond when approval dips or critics question their integrity',
+                  detail: 'Test whether they get defensive about oversight and accountability.',
+                  isCorrect: true,
+                  reply: `"Approval sits at ${morale}% right now, and trust me, every rumor in this town hits my desk before lunch. ${isCorrupt ? 'Sometimes you have to cut practical deals behind closed doors to keep things moving.' : 'I keep our audits open so nobody can twist the numbers.'}"`
+                },
+                {
+                  label: 'Ask whether they plan to repaint City Hall before next election',
+                  detail: 'Pivot to superficial civic aesthetics and ribbon-cuttings.',
+                  isCorrect: false,
+                  reply: `"City Hall's facade looks iconic at night! Our maintenance crews do great work. One last question—I'm late for council."`
+                }
+              ]
+            },
+            {
+              prompt: 'Final Cornering Question — One last shot to get verifiable operational intel on the record.',
+              cue: `Look closely at the slip in their last answer: follow the money, audits, and decision trail—not generic election slogans.`,
+              options: [
+                {
+                  label: 'Ask directly for the audit trail on subsidies and private donor concessions',
+                  detail: 'Pin them to specifics on how business subsidies, tax breaks, and campaign deals are decided.',
+                  isCorrect: true,
+                  reply: isCorrupt
+                    ? `"Off the record—you didn't hear it from me—if a deal keeps the right people happy and funds flowing, I don't lose sleep over paperwork."`
+                    : `"Check the public clerk's ledger yourself—every subsidy and tax vote is documented line by line, and I refuse backroom kickbacks."`
+                },
+                {
+                  label: 'Ask them to predict their exact vote percentage next election',
+                  detail: 'Push for a bold campaign headline quote.',
+                  isCorrect: false,
+                  reply: `"Voters always have the final say on January 1st. I don't speculate on polls. Good day, reporter."`
+                },
+                {
+                  label: 'Ask if they enjoy walking the sidewalks of Metrovale',
+                  detail: 'Close with a soft human-interest angle.',
+                  isCorrect: false,
+                  reply: `"Nothing beats fresh city air between meetings. Thanks for stopping by—my aide will send you a press release."`
+                }
+              ]
+            }
+          ]
+        }
+      ];
+      const pick = scenarios[Math.floor(Math.random() * scenarios.length)];
+      return {
+        roleKey,
+        roleBadge: '🏛 MAYORAL STREET INTERVIEW',
+        targetTitle: `Mayor ${mayorName}`,
+        subtitle: `ONE INTERVIEW PER YEAR (${this.year}) • 3-ROUND INVESTIGATIVE EXCHANGE`,
+        opening: pick.opening,
+        cue: pick.cue,
+        rounds: pick.rounds.map(r => ({ ...r, options: shuffle(r.options) })),
+        currentRound: 0,
+        allSucceeded: true,
+        lastReply: pick.opening
+      };
+    }
+
+    if (roleKey === 'businessman') {
+      const align = this.aiBusinessmanAlignment === 'corrupt' ? 'corrupt' : 'good';
+      const isCorrupt = align === 'corrupt';
+      return {
+        roleKey,
+        roleBadge: '💼 CORPORATE STREET INTERVIEW',
+        targetTitle: `Executive ${bmName}`,
+        subtitle: `ONE INTERVIEW PER YEAR (${this.year}) • 3-ROUND INVESTIGATIVE EXCHANGE`,
+        opening: `"Make it quick, press. Time is money, and I have ${bs.ownedCount || 0} properties to oversee across ${city}."`,
+        cue: `Executive ${bmName} glances down at an encrypted finance tablet showing property margins and city subsidy rates.`,
+        rounds: [
+          {
+            prompt: 'Opening Angle — How do you get Executive ' + bmName + ' talking about their business empire?',
+            cue: `${bmName} immediately brought up property margins and expansion across ${city}.`,
+            options: shuffle([
+              {
+                label: 'Ask about their expansion strategy and property margins',
+                detail: 'Focus on commercial/industrial holdings and monthly cash flow.',
+                isCorrect: true,
+                reply: `"Every block in ${city} is either an appreciating asset or wasted concrete. With corporate tax at ${this.corpTaxRate ?? 5}% and subsidies at ${this.businessSubsidy || 0}%, you adapt or get bought out."`
+              },
+              {
+                label: 'Ask how they deal with City Hall tax and subsidy policies',
+                detail: 'Probe their working relationship with Mayor ' + mayorName + '.',
+                isCorrect: true,
+                reply: `"Mayor ${mayorName} sets the rules, and smart executives know how to read the room. Whether we cooperate or push back depends on how City Hall treats private enterprise."`
+              },
+              {
+                label: 'Ask about their favorite luxury suit tailor',
+                detail: 'Lead with a lifestyle puff-piece question.',
+                isCorrect: false,
+                reply: `"Flattering, reporter, though my wardrobe isn't a balance sheet. Get to the point if you want a quote."`
+              }
+            ])
+          },
+          {
+            prompt: 'Follow-Up Press — Probe how their storefronts and factories actually operate behind the scenes.',
+            cue: `Watch how ${bmName} reacts when you mention workplace conditions, compliance inspections, or revenue tricks.`,
+            options: shuffle([
+              {
+                label: 'Ask about worker conditions, environmental filters, and compliance costs',
+                detail: 'Compare clean operations against profit-maximizing shortcuts.',
+                isCorrect: true,
+                reply: isCorrupt
+                  ? `"Regulations are just a line item for people who can't afford good accountants. Double margins don't come from hugging smokestacks."`
+                  : `"Fair wages and clean filters cost more upfront, sure—but loyal neighborhoods and steady subsidies pay off long-term."`
+              },
+              {
+                label: 'Ask whether Metrovale P.D. inspections affect their holdings',
+                detail: 'Bring up Chief ' + chiefName + ' and precinct scrutiny on local businesses.',
+                isCorrect: true,
+                reply: `"Chief ${chiefName}'s cruisers roll past my storefronts every week. ${isCorrupt ? 'Let\'s just say smart owners budget for smooth relations.' : 'My books are spotless—inspectors can check any shift they like.'}"`
+              },
+              {
+                label: 'Ask if they plan to sponsor a local parade float',
+                detail: 'Shift toward harmless community PR talk.',
+                isCorrect: false,
+                reply: `"My PR intern handles parade banners. I have a call with my lenders in sixty seconds—last question."`
+              }
+            ])
+          },
+          {
+            prompt: 'Final Cornering Question — Press for hard, publishable intel on their operating ledger.',
+            cue: `One sharp question cuts straight to their actual business ethics and hidden holdings—avoid broad fluff.`,
+            options: shuffle([
+              {
+                label: 'Challenge them on the exact split of clean vs. off-the-books operations in their ledger',
+                detail: 'Confront them with specifics about operating standards, debt leverage, and City Hall influence.',
+                isCorrect: true,
+                reply: isCorrupt
+                  ? `"You're sharper than the usual beat hacks. Fine—print whatever your lawyers let you, because my profits are twice what the moral crowd pulls in."`
+                  : `"Every single holding I run is above board—clean operations, fair wages, and transparent taxes. Put that on your front page."`
+              },
+              {
+                label: 'Ask if they enjoy living in Metrovale',
+                detail: 'End with a polite hometown soundbite.',
+                isCorrect: false,
+                reply: `"Great skyline, busy streets. My car is here—talk to my spokesperson if you need a headshot."`
+              },
+              {
+                label: 'Ask what advice they give to kids starting a lemonade stand',
+                detail: 'Go for a breezy inspirational quote.',
+                isCorrect: false,
+                reply: `"Buy lemons cheap, sell high. That's all I have time for today, reporter."`
+              }
+            ])
+          }
+        ],
+        currentRound: 0,
+        allSucceeded: true,
+        lastReply: `"Make it quick, press. Time is money, and I have ${bs.ownedCount || 0} properties to oversee across ${city}."`
+      };
+    }
+
+    // Police Chief Interview
+    const align = this.getPoliceAlignment();
+    const isCorrupt = align === 'corrupt';
+    return {
+      roleKey: 'police',
+      roleBadge: '🚓 PRECINCT STREET INTERVIEW',
+      targetTitle: `Chief ${chiefName}`,
+      subtitle: `ONE INTERVIEW PER YEAR (${this.year}) • 3-ROUND INVESTIGATIVE EXCHANGE`,
+      opening: `"Keep your mic out of my face, reporter. I'm on patrol oversight—crime grade sits at ${grade} and my officers have streets to cover."`,
+      cue: `Chief ${chiefName} keeps checking a coded precinct radio and glancing toward the nearest patrol cruiser.`,
+      rounds: [
+        {
+          prompt: 'Opening Angle — How do you open the exchange with Chief ' + chiefName + '?',
+          cue: `Chief ${chiefName} led with precinct manpower, crime grade (${grade}), and street coverage.`,
+          options: shuffle([
+            {
+              label: 'Ask about patrol deployment and the city\'s current crime grade',
+              detail: 'Focus on precinct staffing, response times, and hotspot coverage.',
+              isCorrect: true,
+              reply: `"City crime averages ${this.stats?.avgCrime || 0}% right now. Patrol beats only stretch as far as the stations City Hall approves, so we have to choose where detectives spend their hours."`
+            },
+            {
+              label: 'Ask how detectives decide which cases get prosecuted vs. quietly shelved',
+              detail: 'Probe precinct investigation priorities and evidence handling.',
+              isCorrect: true,
+              reply: `"Every detective brings me leads from neighborhoods, shops, even City Hall rumors. Deciding which files go to trial—and which don't—is the weight of the badge."`
+            },
+            {
+              label: 'Ask what coffee brand they stock in the precinct breakroom',
+              detail: 'Try casual banter to loosen them up.',
+              isCorrect: false,
+              reply: `"Burnt and black, like every precinct on Earth. If you don't have a real question, let me get back to work."`
+            }
+          ])
+        },
+        {
+          prompt: 'Follow-Up Press — Dig into how the precinct handles political and corporate pressure.',
+          cue: `Listen for how Chief ${chiefName} talks about City Hall, ${bmName}'s shops, and internal discipline.`,
+          options: shuffle([
+            {
+              label: 'Ask whether Mayor ' + mayorName + ' or Executive ' + bmName + ' ever lean on investigations',
+              detail: 'Test precinct independence from political and business money.',
+              isCorrect: true,
+              reply: isCorrupt
+                ? `"Everyone in this city has an arrangement, reporter. You think a precinct runs purely on gold stars and speeches?"`
+                : `"Nobody buys a badge in my precinct—not ${bmName}, not City Hall. If a detective finds hard proof, we make the arrest."`
+            },
+            {
+              label: 'Ask about rumors of off-the-books envelopes and evidence tampering',
+              detail: 'Watch whether they deflect or defend precinct accountability.',
+              isCorrect: true,
+              reply: isCorrupt
+                ? `"Street talk is cheap. Some cases vanish because witnesses get smart—not everything needs to end in handcuffs."`
+                : `"Internal logs are tight. Every closed case goes straight into the precinct archive with full credibility records."`
+            },
+            {
+              label: 'Ask how shiny the new patrol cruiser paint job is',
+              detail: 'Ask a soft equipment-showcase question.',
+              isCorrect: false,
+              reply: `"Fleet maintenance keeps them running. One more question before I radio in."`
+            }
+          ])
+        },
+        {
+          prompt: 'Final Cornering Question — One final question to nail down verifiable precinct intel.',
+          cue: `Pin them directly on case verdicts, hush-money offers, and where their loyalty lies—skip harmless PR.`,
+          options: shuffle([
+            {
+              label: 'Press directly on their case-verdict record and whether bribes ever change outcomes',
+              detail: 'Confront them with the gap between official arrests and backroom deals.',
+              isCorrect: true,
+              reply: isCorrupt
+                ? `"Look around, reporter—this badge earns what the city won't pay me. Just make sure you know who patrols your block before you print."`
+                : `"Check our arrest archive yourself: we jail repeat offenders, expose corrupt shops, and take zero hush money. Quote me on that."`
+            },
+            {
+              label: 'Ask if they prefer day shifts or night shifts',
+              detail: 'End with a harmless lifestyle question.',
+              isCorrect: false,
+              reply: `"Crime doesn't check a watch, and neither do I. We're done here, reporter."`
+            },
+            {
+              label: 'Ask if they plan to host a precinct bake sale',
+              detail: 'Try a lighthearted closing angle.',
+              isCorrect: false,
+              reply: `"No comment on pastries. Have a safe walk back to the newsroom."`
+            }
+          ])
+        }
+      ],
+      currentRound: 0,
+      allSucceeded: true,
+      lastReply: `"Keep your mic out of my face, reporter. I'm on patrol oversight—crime grade sits at ${grade} and my officers have streets to cover."`
+    };
+  }
+
+  // Resolve a completed 3-round street interview (marks once-per-year limit whether succeeded or failed!)
+  resolveJournalistInterview(roleKey, succeeded) {
+    if (!this.journalistInfluence) this.journalistInfluence = this.createDefaultJournalistInfluence();
+    if (!this.journalistInfluence.lastInterviewYear) {
+      this.journalistInfluence.lastInterviewYear = { mayor: -1, businessman: -1, police: -1 };
+    }
+    this.journalistInfluence.lastInterviewYear[roleKey] = this.year;
+    const nextYear = this.year + 1;
+
+    const roleNames = {
+      mayor: `Mayor ${this.mayorName || 'Charles'}`,
+      businessman: `Executive ${this.businessmanName || 'Vance'}`,
+      police: `Chief ${this.policeChiefName || 'Mercer'}`
+    };
+    const targetName = roleNames[roleKey] || 'the official';
+
+    if (!succeeded) {
+      this.addAlert(`🎙 Interview with ${targetName} concluded — unable to learn anything useful. Next interview available in ${nextYear}.`, 'info');
+      return {
+        ok: true,
+        succeeded: false,
+        targetName,
+        nextYear,
+        summary: `${targetName} kept their guard up and stuck to rehearsed talking points. You were unable to learn anything useful from this interview.`
+      };
+    }
+
+    // Success route: confirm alignment & file an Exclusive Ready-to-Publish Story (ZERO immediate payout — paid on publish!)
+    const cfg = CONFIG.JOURNALIST || {};
+    const maxReady = cfg.maxReadyStories ?? 10;
+    if (!Array.isArray(this.journalistReadyStories)) this.journalistReadyStories = [];
+    const topic = roleKey === 'police' ? 'crime' : roleKey;
+    const beatDef = cfg.storyBeats?.[topic] || { label: 'Exclusive Beat', icon: '🎙', color: '#fde047' };
+    const truth = this.getBeatVerifiedTruth(topic);
+
+    let title = '';
+    let findingSummary = '';
+    if (roleKey === 'mayor') {
+      const name = this.mayorName || 'Charles';
+      title = `EXCLUSIVE INTERVIEW: Mayor ${name}`;
+      findingSummary = truth === 'corrupt'
+        ? `Off-mic slip confirms Mayor ${name} is CORRUPT (Income Tax ${this.taxRate}%, Corp Tax ${this.corpTaxRate ?? 5}%).`
+        : `On-record exchange confirms Mayor ${name} is MORAL and running clean civic books (Approval ${this.stats?.avgMorale || 80}%).`;
+    } else if (roleKey === 'businessman') {
+      const name = this.businessmanName || 'Vance';
+      const bs = this.businessStats || {};
+      title = `EXCLUSIVE INTERVIEW: Executive ${name}`;
+      findingSummary = truth === 'corrupt'
+        ? `On-street ambush confirms Executive ${name} is CORRUPT across ${bs.ownedCount || 0} holdings (${bs.corruptCount || 0} Corrupt).`
+        : `Direct interview confirms Executive ${name} is MORAL across ${bs.ownedCount || 0} holdings.`;
+    } else if (roleKey === 'police') {
+      const name = this.policeChiefName || 'Mercer';
+      title = `EXCLUSIVE INTERVIEW: Chief ${name}`;
+      findingSummary = truth === 'corrupt'
+        ? `Press ambush confirms Chief ${name} is CORRUPT (${this.aiPoliceActivity || 'Taking Bribes'}). Crime Grade: ${this.stats?.crimeGrade || 'B'}.`
+        : `Direct exchange confirms Chief ${name} is MORAL (${this.aiPoliceActivity || 'Dispatching Patrols'}). Crime Grade: ${this.stats?.crimeGrade || 'B'}.`;
+    } else {
+      return { ok: false, reason: 'No interviewee nearby.' };
+    }
+
+    const story = {
+      id: `story_${this.policeNextId++}`,
+      topic,
+      beatLabel: 'Exclusive Interview',
+      icon: '🎙',
+      color: '#fde047',
+      title,
+      targetName,
+      targetTruth: truth,
+      isExclusive: true,
+      findingSummary,
+      clues: [],
+      completedDay: this.tickCount,
+      baseTrust: cfg.exclusiveInterviewBaseTrust ?? 420,
+      baseCash: cfg.exclusiveInterviewBaseCash ?? 25000
+    };
+
+    if (this.journalistReadyStories.length < maxReady) {
+      this.journalistReadyStories.unshift(story);
+    }
+    this.addAlert(`🎙 EXCLUSIVE STORY READY: ${story.title} — Return to ${this.cityName} News HQ to publish!`, 'combo');
+    return { ok: true, succeeded: true, targetName, nextYear, story, lead: { title: story.title, detail: story.findingSummary } };
+  }
+
+  // Legacy direct wrapper (routes through yearly-gated resolver)
+  interviewAINPC(roleKey) {
+    const check = this.canInterviewAINPC(roleKey);
+    if (!check.ok) return check;
+    return this.resolveJournalistInterview(roleKey, true);
+  }
+
+  // Publish ONE individual completed story at News HQ.
+  // 2x2 Truth x Framing Matrix:
+  //   - publishAngle === 'moral' (Favorable/Moral Story): helps target AI (+3% base mod; -3% crime for Police)
+  //       * If targetTruth === 'moral'   -> MORAL of you (pays ★ Trust)
+  //       * If targetTruth === 'corrupt' -> CORRUPT of you (cover-up; pays $ Cash)
+  //   - publishAngle === 'corrupt' (Corruption/Scandal Story): harms target AI (-3% base mod; +3% crime for Police)
+  //       * If targetTruth === 'corrupt' -> MORAL of you (honest exposé; pays ★ Trust)
+  //       * If targetTruth === 'moral'   -> CORRUPT of you (false smear; pays $ Cash)
+  publishJournalistStory(storyId, publishAngle = 'moral') {
+    if (!Array.isArray(this.journalistReadyStories)) this.journalistReadyStories = [];
+    const idx = this.journalistReadyStories.findIndex(s => s && s.id === storyId);
+    if (idx < 0) {
+      return { ok: false, reason: 'Story not found in your Newsroom Publishing Queue.' };
+    }
+    const [story] = this.journalistReadyStories.splice(idx, 1);
+    if (!this.journalistInfluence) this.journalistInfluence = this.createDefaultJournalistInfluence();
+    const ji = this.journalistInfluence;
+    const cfg = CONFIG.JOURNALIST || {};
+    const net = this.getJournalistNetworkDef();
+    const step = cfg.storyImpactStep ?? 0.03;
+    const cap = cfg.storyImpactCap ?? 0.30;
+    const clampMod = (v) => Number(Math.max(-cap, Math.min(cap, v)).toFixed(2));
+
+    const truthIsCorrupt = story.targetTruth === 'corrupt';
+    const angleIsFavorable = publishAngle === 'moral';
+    const helpsAI = angleIsFavorable;
+    const isJournalistMoral = (angleIsFavorable && !truthIsCorrupt) || (!angleIsFavorable && truthIsCorrupt);
+
+    ji.editionsPublished = (ji.editionsPublished || 0) + 1;
+    this.journalistLastEditionDay = this.tickCount;
+
+    let earnedTrust = 0;
+    let earnedCash = 0;
+    if (isJournalistMoral) {
+      earnedTrust = Math.round((story.baseTrust || cfg.storyBaseTrust || 260) * net.trustMult);
+      this.journalistTrust = (this.journalistTrust || 0) + earnedTrust;
+      this.journalistMoralScore = (this.journalistMoralScore ?? 10) + 12;
+    } else {
+      earnedCash = Math.round((story.baseCash || cfg.storyBaseCash || 15000) * net.cashMult);
+      this.journalistMoney = (this.journalistMoney || 0) + earnedCash;
+      this.journalistMoralScore = (this.journalistMoralScore ?? 10) - 16;
+    }
+
+    // Apply non-compounding additive base % mod (never revealed as exact % to Journalist!)
+    let directionPhrase = '';
+    if (story.topic === 'mayor') {
+      ji.stackedMayorVoteMod = clampMod((Number(ji.stackedMayorVoteMod) || 0) + (helpsAI ? step : -step));
+      directionPhrase = helpsAI ? `lifted ${story.targetName}'s public standing` : `damaged ${story.targetName}'s public standing`;
+    } else if (story.topic === 'businessman') {
+      ji.stackedBizNetIncomeMod = clampMod((Number(ji.stackedBizNetIncomeMod) || 0) + (helpsAI ? step : -step));
+      directionPhrase = helpsAI ? `boosted ${story.targetName}'s commercial momentum` : `pressured ${story.targetName}'s bottom line`;
+    } else {
+      // Police / Crime beat: helping Police lowers crime, harming Police raises crime
+      ji.stackedCrimeMod = clampMod((Number(ji.stackedCrimeMod) || 0) + (helpsAI ? -step : step));
+      directionPhrase = helpsAI ? `bolstered precinct trust and calmed street crime` : `shook precinct confidence and fueled street unrest`;
+    }
+
+    const headlinePrefix = angleIsFavorable ? 'SPOTLIGHT' : 'EXPOSÉ';
+    const fullHeadline = `${headlinePrefix}: ${story.title.toUpperCase()}`;
+    const rewardText = isJournalistMoral
+      ? `+${earnedTrust.toLocaleString()} ★ Public Trust`
+      : `+$${earnedCash.toLocaleString()} Cash`;
+    const ethicsTag = isJournalistMoral ? 'MORAL REPORTING' : 'CORRUPT SPIN';
+
+    ji.lastHeadline = {
+      type: helpsAI ? 'pro_mayor' : 'anti_mayor',
+      tag: `${isJournalistMoral ? '📰' : '🟣'} ${this.cityName.toUpperCase()} NEWS // ${ethicsTag}`,
+      title: fullHeadline,
+      body: `Reporter ${this.journalistName} published "${story.title}" via ${net.name} — coverage ${directionPhrase} (${rewardText}).`
+    };
+
+    if (!Array.isArray(this.journalistPublishedStories)) this.journalistPublishedStories = [];
+    this.journalistPublishedStories.unshift({
+      edition: ji.editionsPublished,
+      mode: isJournalistMoral ? 'clean' : 'corrupt',
+      publishAngle,
+      targetTruth: story.targetTruth,
+      topic: story.topic,
+      title: fullHeadline,
+      directionPhrase,
+      date: `${this.year}.${String(this.month).padStart(2, '0')}`,
+      earnedTrust,
+      earnedCash
+    });
+    if (this.journalistPublishedStories.length > 20) this.journalistPublishedStories.length = 20;
+
+    this.addAlert(
+      `${isJournalistMoral ? '📰' : '🟣'} PUBLISHED (${ethicsTag}): "${story.title}" — ${directionPhrase} (${rewardText})!`,
+      isJournalistMoral ? 'combo' : 'warn'
+    );
+
+    this.recalculateAll();
+    this.recalculateTotals();
+    return {
+      ok: true,
+      story,
+      isJournalistMoral,
+      helpsAI,
+      earnedTrust,
+      earnedCash,
+      directionPhrase
+    };
+  }
+
+  // Backward-compatible wrapper if called by legacy code
+  publishJournalistEdition(mode = 'clean') {
+    if (!Array.isArray(this.journalistReadyStories) || this.journalistReadyStories.length === 0) {
+      return { ok: false, reason: 'No completed stories ready to publish! Complete a 3-hotspot investigation first.' };
+    }
+    const first = this.journalistReadyStories[0];
+    const truthIsCorrupt = first.targetTruth === 'corrupt';
+    // Match requested ethical mode ('clean' -> moral of journalist; 'corrupt' -> corrupt of journalist)
+    const angle = mode === 'clean'
+      ? (truthIsCorrupt ? 'corrupt' : 'moral')
+      : (truthIsCorrupt ? 'moral' : 'corrupt');
+    return this.publishJournalistStory(first.id, angle);
+  }
+
+  upgradeJournalistNetwork(currencyType = 'trust') {
+    const tiers = CONFIG.JOURNALIST?.networkTiers || [];
+    const cur = this.journalistNetworkTier || 1;
+    if (cur >= tiers.length) return { ok: false, reason: 'Already at maximum Cyber Holo-News Network tier!' };
+    const next = tiers[cur]; // cur is 1-based, so index cur is next tier
+    if (currencyType === 'trust') {
+      if ((this.journalistTrust || 0) < next.credCost) {
+        return { ok: false, reason: `Insufficient Trust (${next.credCost.toLocaleString()} ★ required).` };
+      }
+      this.journalistTrust -= next.credCost;
+      this.journalistMoralScore = (this.journalistMoralScore ?? 10) + 15;
+    } else {
+      if ((this.journalistMoney || 0) < next.cashCost) {
+        return { ok: false, reason: `Insufficient Cash ($${next.cashCost.toLocaleString()} required).` };
+      }
+      this.journalistMoney -= next.cashCost;
+      this.journalistMoralScore = (this.journalistMoralScore ?? 10) - 15;
+    }
+    this.journalistNetworkTier = next.tier;
+    this.addAlert(`📡 NEWSROOM UPGRADED TO TIER ${next.tier}: ${next.name} (${next.trustMult}× Edition Reach & Payouts)!`, 'combo');
+    return { ok: true, tier: next.tier, name: next.name };
+  }
+
+  // Direct Wild Card Newsroom Influence Modifiers + 3x Media Mogul Kingmaker (Select Mayor / Select Police Chief)
+  runJournalistAction(actionId, payload = {}) {
+    if (!this.journalistInfluence) this.journalistInfluence = this.createDefaultJournalistInfluence();
+    const ji = this.journalistInfluence;
+    const cfg = CONFIG.JOURNALIST || {};
+
+    // === MAYOR TAB ===
+    if (actionId === 'mayor_spotlight') {
+      if ((ji.mayorStoryCooldownMonths || 0) > 0) return { ok: false, reason: `Mayor story cooldown (${ji.mayorStoryCooldownMonths}m).` };
+      const cost = cfg.mayorSpotlightCost ?? 300;
+      if ((this.journalistTrust || 0) < cost) return { ok: false, reason: `Need ${cost} ★ Trust.` };
+      this.journalistTrust -= cost;
+      this.journalistMoralScore = (this.journalistMoralScore ?? 10) + 8;
+      ji.mayorHelpVoteMonths = 6;
+      ji.mayorHurtVoteMonths = 0;
+      ji.mayorStoryCooldownMonths = 4;
+      ji.lastHeadline = { type: 'pro_mayor', tag: '📰 CIVIC SPOTLIGHT', title: `${this.cityName.toUpperCase()} NEWS PRAISES MAYOR ${this.mayorName.toUpperCase()}!`, body: `Glowing civic coverage lifted Mayor ${this.mayorName}'s approval and election standing.` };
+      this.addAlert(`📰 MAYOR SPOTLIGHT PUBLISHED: Favorable coverage boosted Mayor ${this.mayorName}'s standing!`, 'combo');
+      this.recalculateAll();
+      return { ok: true };
+    }
+    if (actionId === 'mayor_expose') {
+      if ((ji.mayorStoryCooldownMonths || 0) > 0) return { ok: false, reason: `Mayor story cooldown (${ji.mayorStoryCooldownMonths}m).` };
+      const cost = cfg.mayorExposeCost ?? 450;
+      if ((this.journalistTrust || 0) < cost) return { ok: false, reason: `Need ${cost} ★ Trust.` };
+      this.journalistTrust -= cost;
+      this.journalistMoralScore = (this.journalistMoralScore ?? 10) + 10;
+      ji.mayorHurtVoteMonths = 6;
+      ji.mayorHelpVoteMonths = 0;
+      ji.mayorStoryCooldownMonths = 4;
+      ji.lastHeadline = { type: 'anti_mayor', tag: '🔴 CITY HALL EXPOSÉ', title: `INVESTIGATIVE BOMBSHELL HAMMERS MAYOR ${this.mayorName.toUpperCase()}!`, body: `${this.cityName} News exposed City Hall missteps, damaging Mayor ${this.mayorName}'s election odds.` };
+      this.addAlert(`🔍 MAYOR EXPOSÉ PUBLISHED: City Hall hit with damaging investigative coverage!`, 'combo');
+      this.recalculateAll();
+      return { ok: true };
+    }
+    if (actionId === 'mayor_puff_toggle') {
+      ji.mayorPuffPact = !ji.mayorPuffPact;
+      if (ji.mayorPuffPact) this.journalistMoralScore = (this.journalistMoralScore ?? 10) - 8;
+      this.recalculateAll();
+      return { ok: true, enabled: ji.mayorPuffPact };
+    }
+    if (actionId === 'mayor_hitpiece') {
+      if ((ji.mayorStoryCooldownMonths || 0) > 0) return { ok: false, reason: `Mayor story cooldown (${ji.mayorStoryCooldownMonths}m).` };
+      const cost = cfg.mayorHitPieceCost ?? 18000;
+      if ((this.journalistMoney || 0) < cost) return { ok: false, reason: `Need $${cost.toLocaleString()} Cash.` };
+      this.journalistMoney -= cost;
+      this.journalistMoralScore = (this.journalistMoralScore ?? 10) - 18;
+      ji.mayorStoryCooldownMonths = 4;
+      if (Math.random() < 0.20) {
+        this.journalistTrust = Math.max(0, (this.journalistTrust || 0) - 150);
+        this.addAlert(`⚠ LIBEL BACKFIRE: Tabloid hit piece debunked—public Trust damaged!`, 'danger');
+        return { ok: true, backfired: true };
+      }
+      ji.mayorHurtVoteMonths = 6;
+      ji.mayorHelpVoteMonths = 0;
+      ji.lastHeadline = { type: 'anti_mayor', tag: '🟣 TABLOID HIT PIECE', title: `SCANDAL BLITZ ROCKS MAYOR ${this.mayorName.toUpperCase()}!`, body: `Relentless tabloid attacks dragged Mayor ${this.mayorName}'s poll numbers down.` };
+      this.addAlert(`🟣 TABLOID HIT PIECE PUBLISHED: Scandal coverage damaged Mayor ${this.mayorName}'s election standing!`, 'warn');
+      this.recalculateAll();
+      return { ok: true };
+    }
+
+    // === BUSINESS MAN TAB ===
+    if (actionId === 'biz_feature') {
+      if ((ji.bizStoryCooldownMonths || 0) > 0) return { ok: false, reason: `Business story cooldown (${ji.bizStoryCooldownMonths}m).` };
+      const cost = cfg.bizFeatureCost ?? 250;
+      if ((this.journalistTrust || 0) < cost) return { ok: false, reason: `Need ${cost} ★ Trust.` };
+      this.journalistTrust -= cost;
+      this.journalistMoralScore = (this.journalistMoralScore ?? 10) + 6;
+      ji.bizHelpProfitMonths = 6;
+      ji.bizHurtProfitMonths = 0;
+      ji.bizStoryCooldownMonths = 4;
+      ji.lastHeadline = { type: 'pro_mayor', tag: '📰 COMMERCE FEATURE', title: `SHOP LOCAL FEATURE BOOSTS ${this.businessmanName.toUpperCase()}'S BUSINESSES!`, body: `Positive press drove heavy customer foot traffic to ${this.businessmanName}'s holdings.` };
+      this.addAlert(`📰 BUSINESS FEATURE PUBLISHED: Positive press boosted ${this.businessmanName}'s profits!`, 'combo');
+      this.recalculateAll();
+      return { ok: true };
+    }
+    if (actionId === 'biz_watchdog') {
+      if ((ji.bizStoryCooldownMonths || 0) > 0) return { ok: false, reason: `Business story cooldown (${ji.bizStoryCooldownMonths}m).` };
+      const cost = cfg.bizWatchdogCost ?? 400;
+      if ((this.journalistTrust || 0) < cost) return { ok: false, reason: `Need ${cost} ★ Trust.` };
+      this.journalistTrust -= cost;
+      this.journalistMoralScore = (this.journalistMoralScore ?? 10) + 10;
+      ji.bizHurtProfitMonths = 6;
+      ji.bizHelpProfitMonths = 0;
+      ji.bizStoryCooldownMonths = 4;
+      // Also flag corrupt shops for Police Chief!
+      let exposed = 0;
+      for (let y = 0; y < this.size; y++) {
+        for (let x = 0; x < this.size; x++) {
+          const b = this.grid[y][x]?.building;
+          if (b && b.ownedByPlayer && b.businessEthics === 'corrupt') {
+            b.exposedCorruptByPolice = true;
+            exposed++;
+          }
+        }
+      }
+      if (exposed > 0) this.triggerBusinessmanCorruptFailureLoss(`${this.cityName} News watchdog report exposed ${exposed} corrupt property(ies)`);
+      ji.lastHeadline = { type: 'anti_mayor', tag: '🔴 CONSUMER WATCHDOG', title: `BOYCOTT HITS ${this.businessmanName.toUpperCase()}${exposed > 0 ? `: ${exposed} Corrupt Shops Exposed!` : '!'}`, body: `${this.cityName} News revealed consumer abuses, slashing ${this.businessmanName}'s revenues.` };
+      this.addAlert(`🔍 WATCHDOG EXPOSÉ: Boycotts hit ${this.businessmanName}'s profits${exposed > 0 ? ` and exposed ${exposed} corrupt shop(s)!` : '!'}`, 'combo');
+      this.recalculateAll();
+      return { ok: true };
+    }
+    if (actionId === 'biz_greenwash_toggle') {
+      ji.bizGreenwashPact = !ji.bizGreenwashPact;
+      if (ji.bizGreenwashPact) this.journalistMoralScore = (this.journalistMoralScore ?? 10) - 10;
+      this.recalculateAll();
+      return { ok: true, enabled: ji.bizGreenwashPact };
+    }
+    if (actionId === 'biz_smear') {
+      if ((ji.bizStoryCooldownMonths || 0) > 0) return { ok: false, reason: `Business story cooldown (${ji.bizStoryCooldownMonths}m).` };
+      const cost = cfg.bizSmearCost ?? 15000;
+      if ((this.journalistMoney || 0) < cost) return { ok: false, reason: `Need $${cost.toLocaleString()} Cash.` };
+      this.journalistMoney -= cost;
+      this.journalistMoralScore = (this.journalistMoralScore ?? 10) - 16;
+      ji.bizHurtProfitMonths = 6;
+      ji.bizHelpProfitMonths = 0;
+      ji.bizStoryCooldownMonths = 4;
+      ji.lastHeadline = { type: 'anti_mayor', tag: '🟣 SHORT-SELLER SMEAR', title: `PANIC SELL-OFF SLAMS ${this.businessmanName.toUpperCase()}'S EMPIRE!`, body: `Sensationalized safety rumors cratered customer traffic across ${this.businessmanName}'s businesses.` };
+      this.addAlert(`🟣 SMEAR CAMPAIGN PUBLISHED: Market panic hurt ${this.businessmanName}'s profits!`, 'warn');
+      this.recalculateAll();
+      return { ok: true };
+    }
+
+    // === POLICE CHIEF TAB ===
+    if (actionId === 'police_profile') {
+      if ((ji.policeStoryCooldownMonths || 0) > 0) return { ok: false, reason: `Police story cooldown (${ji.policeStoryCooldownMonths}m).` };
+      const cost = cfg.policeProfileCost ?? 250;
+      if ((this.journalistTrust || 0) < cost) return { ok: false, reason: `Need ${cost} ★ Trust.` };
+      this.journalistTrust -= cost;
+      this.journalistMoralScore = (this.journalistMoralScore ?? 10) + 8;
+      ji.policeHelpCrimeMonths = 6;
+      ji.policeHurtCrimeMonths = 0;
+      ji.policeStoryCooldownMonths = 4;
+      ji.lastHeadline = { type: 'pro_mayor', tag: '📰 HERO PRECINCT PROFILE', title: `CITIZENS RALLY BEHIND CHIEF ${this.policeChiefName.toUpperCase()}!`, body: `Neighborhood tip-line specials boosted cooperation with Metrovale P.D., helping drive citywide crime down.` };
+      this.addAlert(`📰 HERO PRECINCT PROFILE: Public cooperation is helping lower citywide crime!`, 'combo');
+      this.recalculateAll();
+      return { ok: true };
+    }
+    if (actionId === 'police_accountability') {
+      if ((ji.policeStoryCooldownMonths || 0) > 0) return { ok: false, reason: `Police story cooldown (${ji.policeStoryCooldownMonths}m).` };
+      const cost = cfg.policeAccountabilityCost ?? 400;
+      if ((this.journalistTrust || 0) < cost) return { ok: false, reason: `Need ${cost} ★ Trust.` };
+      this.journalistTrust -= cost;
+      this.journalistMoralScore = (this.journalistMoralScore ?? 10) + 8;
+      ji.policeHurtCrimeMonths = 6;
+      ji.policeHelpCrimeMonths = 0;
+      ji.policeStoryCooldownMonths = 4;
+      this.policeCredibility = Math.max(0, (this.policeCredibility || 0) - 50);
+      ji.lastHeadline = { type: 'anti_mayor', tag: '🔴 PRECINCT ACCOUNTABILITY', title: `PRECINCT AUDIT EXPOSES GAPS: Public Distrust Strains Order!`, body: `Hard-hitting reporting damaged Chief ${this.policeChiefName}'s credibility while street unrest rose.` };
+      this.addAlert(`🔍 PRECINCT REPORT PUBLISHED: Public distrust hurt Chief ${this.policeChiefName}'s standing and raised street crime!`, 'warn');
+      this.recalculateAll();
+      return { ok: true };
+    }
+    if (actionId === 'police_fearmonger') {
+      if ((ji.policeStoryCooldownMonths || 0) > 0) return { ok: false, reason: `Police story cooldown (${ji.policeStoryCooldownMonths}m).` };
+      const burst = cfg.policeFearmongerBurstCash ?? 18000;
+      this.journalistMoney = (this.journalistMoney || 0) + burst;
+      this.journalistMoralScore = (this.journalistMoralScore ?? 10) - 18;
+      ji.policeHurtCrimeMonths = 6;
+      ji.policeHelpCrimeMonths = 0;
+      ji.policeStoryCooldownMonths = 6;
+      ji.lastHeadline = { type: 'anti_mayor', tag: '🟣 FEARMONGERING SPECIAL', title: `"STREETS OUT OF CONTROL!" Ratings Bonanza Fuels Citywide Panic!`, body: `Sensational crime-panic coverage drew massive ad revenue (+$${burst.toLocaleString()}) while stoking street unrest.` };
+      this.addAlert(`🟣 FEARMONGERING SPECIAL AIRED: +$${burst.toLocaleString()} Ad Cash as street panic drives crime upward!`, 'warn');
+      this.recalculateAll();
+      return { ok: true };
+    }
+    if (actionId === 'police_bury_toggle') {
+      ji.policeBuryPact = !ji.policeBuryPact;
+      if (ji.policeBuryPact) this.journalistMoralScore = (this.journalistMoralScore ?? 10) - 8;
+      return { ok: true, enabled: ji.policeBuryPact };
+    }
+
+    // === 👑 MEDIA MOGUL KINGMAKER DIRECTIVES (Greyed out until 3x: 30,000 ★ Trust OR $1,500,000 Cash!) ===
+    if (actionId === 'kingmaker_select_mayor') {
+      if (!this.isMediaMogulUnlocked()) {
+        return { ok: false, reason: `Locked! Reach Media Mogul status (30,000 ★ Trust OR $1,500,000 Cash — 3× pivot threshold) to hand-pick the Mayor.` };
+      }
+      if ((ji.kingmakerMayorCooldownMonths || 0) > 0) {
+        return { ok: false, reason: `Kingmaker Mayor blitz on cooldown (${ji.kingmakerMayorCooldownMonths}m).` };
+      }
+      const desiredAlign = payload.desiredAlign === 'corrupt' ? 'corrupt' : 'good';
+      const useCash = payload.currency === 'funds';
+      if (useCash) {
+        const cost = cfg.kingmakerMayorCashCost ?? 100000;
+        if ((this.journalistMoney || 0) < cost) return { ok: false, reason: `Need $${cost.toLocaleString()} Cash.` };
+        this.journalistMoney -= cost;
+        this.journalistMoralScore = (this.journalistMoralScore ?? 10) - 25;
+      } else {
+        const cost = cfg.kingmakerMayorTrustCost ?? 2500;
+        if ((this.journalistTrust || 0) < cost) return { ok: false, reason: `Need ${cost.toLocaleString()} ★ Trust.` };
+        this.journalistTrust -= cost;
+        this.journalistMoralScore = (this.journalistMoralScore ?? 10) + 15;
+      }
+      ji.kingmakerForcedMayorAlign = desiredAlign;
+      ji.kingmakerMayorCooldownMonths = cfg.kingmakerCooldownMonths ?? 12;
+      ji.lastHeadline = {
+        type: desiredAlign === 'good' ? 'pro_mayor' : 'anti_mayor',
+        tag: '👑 MEDIA MOGUL KINGMAKER // MAYOR MANDATE',
+        title: `SHADOW KINGMAKER: ${this.journalistName.toUpperCase()} BACKS A ${(desiredAlign === 'corrupt' ? 'CORRUPT' : 'MORAL')} MAYOR FOR CITY HALL!`,
+        body: `${this.cityName}'s Media Mogul unleashed a massive -25% media blitz against opposing incumbents and locked in a ${(desiredAlign === 'corrupt' ? 'CORRUPT' : 'MORAL')} Mayor for the next election!`
+      };
+      this.addAlert(`👑 MEDIA MOGUL MANDATE: Next Mayor replacement locked to ${(desiredAlign === 'corrupt' ? 'CORRUPT' : 'MORAL')}!`, 'combo');
+      this.recalculateAll();
+      return { ok: true, desiredAlign };
+    }
+
+    if (actionId === 'kingmaker_select_chief') {
+      if (!this.isMediaMogulUnlocked()) {
+        return { ok: false, reason: `Locked! Reach Media Mogul status (30,000 ★ Trust OR $1,500,000 Cash — 3× pivot threshold) to hand-pick the Police Chief.` };
+      }
+      if ((ji.kingmakerChiefCooldownMonths || 0) > 0) {
+        return { ok: false, reason: `Kingmaker Police Chief swap on cooldown (${ji.kingmakerChiefCooldownMonths}m).` };
+      }
+      const desiredAlign = payload.desiredAlign === 'corrupt' ? 'corrupt' : 'good';
+      const useCash = payload.currency === 'funds';
+      if (useCash) {
+        const cost = cfg.kingmakerChiefCashCost ?? 80000;
+        if ((this.journalistMoney || 0) < cost) return { ok: false, reason: `Need $${cost.toLocaleString()} Cash.` };
+        this.journalistMoney -= cost;
+        this.journalistMoralScore = (this.journalistMoralScore ?? 10) - 25;
+      } else {
+        const cost = cfg.kingmakerChiefTrustCost ?? 2000;
+        if ((this.journalistTrust || 0) < cost) return { ok: false, reason: `Need ${cost.toLocaleString()} ★ Trust.` };
+        this.journalistTrust -= cost;
+        this.journalistMoralScore = (this.journalistMoralScore ?? 10) + 15;
+      }
+      const oldChief = this.policeChiefName || 'Mercer';
+      const newChief = this.pickRandomPoliceChiefName(oldChief);
+      this.policeChiefName = newChief;
+      this.aiPoliceAlignment = desiredAlign;
+      this.policeMoralScore = desiredAlign === 'corrupt' ? -30 : 30;
+      this.aiPoliceStance = 'watchdog';
+      this.aiPoliceActivity = desiredAlign === 'corrupt' ? 'Collecting Protection' : 'Dispatching Patrols';
+      ji.kingmakerChiefCooldownMonths = cfg.kingmakerCooldownMonths ?? 12;
+      ji.lastHeadline = {
+        type: desiredAlign === 'good' ? 'pro_mayor' : 'anti_mayor',
+        tag: '👑 MEDIA MOGUL KINGMAKER // PRECINCT SHAKEUP',
+        title: `KINGMAKER SHAKEUP: Chief ${oldChief} Ousted — ${(desiredAlign === 'corrupt' ? 'CORRUPT' : 'MORAL')} Chief ${newChief} Sworn In!`,
+        body: `Under relentless media pressure from ${this.journalistName}, City Council replaced Chief ${oldChief} with hand-picked ${(desiredAlign === 'corrupt' ? 'CORRUPT' : 'MORAL')} Chief ${newChief}!`
+      };
+      this.addAlert(`👑 MEDIA MOGUL SHAKEUP: Replaced Chief ${oldChief} with hand-picked ${(desiredAlign === 'corrupt' ? 'CORRUPT' : 'MORAL')} Chief ${newChief}!`, 'combo');
+      this.recalculateAll();
+      return { ok: true, oldChief, newChief, desiredAlign };
+    }
+
+    return { ok: false, reason: 'Unknown Journalist directive.' };
+  }
+
+  // Carry-Over Pivot 1: $500,000+ Cash -> Become Business Man carrying full Cash!
+  pivotJournalistToBusinessman() {
+    const req = CONFIG.JOURNALIST?.pivotBizCash ?? 500000;
+    if ((this.journalistMoney || 0) < req) {
+      return { ok: false, reason: `Need at least $${req.toLocaleString()} Cash to pivot into Business Man (currently $${(this.journalistMoney || 0).toLocaleString()}).` };
+    }
+    const carryCash = Math.round(this.journalistMoney);
+    const oldReporter = this.journalistName || 'Sloane';
+    this.hasPlayedJournalistBefore = true;
+    if (this.hasPlayedBusinessmanBefore && this.previousPlayerBusinessState) {
+      this.restorePlayerBusinessSnapshot();
+      this.businessMoney = Math.max(0, Math.round((this.businessMoney || 0) + carryCash));
+    } else {
+      this.businessMoney = carryCash;
+    }
+    this.hasPlayedBusinessmanBefore = true;
+    this.businessmanName = oldReporter;
+    this.playerRole = 'businessman';
+    // Hand <City Name> News over to a fresh AI Journalist!
+    this.journalistName = this.pickRandomJournalistName(oldReporter);
+    this.aiJournalistAlignment = Math.random() < 0.5 ? 'good' : 'corrupt';
+    this.aiJournalistActivity = 'Hunting Street Scoops';
+    this.addAlert(`💼 CAREER PIVOT: ${oldReporter} invested $${carryCash.toLocaleString()} from ${this.cityName} News to become Metrovale's Business Tycoon! New AI Journalist ${this.journalistName} now runs the Newsroom.`, 'combo');
+    this.recalculateAll();
+    return { ok: true, carryCash };
+  }
+
+  // Carry-Over Pivot 2: 10,000+ ★ Trust -> Apply to become Police Chief carrying Trust over as Credibility!
+  pivotJournalistToPoliceChief() {
+    const req = CONFIG.JOURNALIST?.pivotChiefTrust ?? 10000;
+    if ((this.journalistTrust || 0) < req) {
+      return { ok: false, reason: `Need at least ${req.toLocaleString()} ★ Trust to become Police Chief (currently ${(this.journalistTrust || 0).toLocaleString()} ★).` };
+    }
+    const carryTrust = Math.round(this.journalistTrust);
+    const oldReporter = this.journalistName || 'Sloane';
+    this.hasPlayedJournalistBefore = true;
+    this.policeChiefName = oldReporter;
+    this.playerRole = 'police';
+    if (!this.hasPlayedPoliceBefore) {
+      this.resetPoliceChiefState();
+      this.policeCredibility = carryTrust;
+      this.policeMoralScore = 40;
+    } else {
+      this.policeCredibility = Math.round((this.policeCredibility || 0) + carryTrust);
+    }
+    this.hasPlayedPoliceBefore = true;
+    // Hand <City Name> News over to a fresh AI Journalist!
+    this.journalistName = this.pickRandomJournalistName(oldReporter);
+    this.aiJournalistAlignment = Math.random() < 0.5 ? 'good' : 'corrupt';
+    this.aiJournalistActivity = 'Hunting Street Scoops';
+    this.addAlert(`🚓 CAREER PIVOT: Civic Journalist ${oldReporter} appointed Police Chief carrying ${carryTrust.toLocaleString()} ★ Trust as Credibility! New AI Journalist ${this.journalistName} now runs ${this.cityName} News.`, 'combo');
+    this.recalculateAll();
+    return { ok: true, carryTrust };
+  }
+
+  // Cross-Role 4th-Tab Actions (Mayor PUBLIC RELATIONS | Business Man MEDIA | Police Chief JOURNALIST)
+  mayorMediaAction(type) {
+    if (!this.journalistInfluence) this.journalistInfluence = this.createDefaultJournalistInfluence();
+    const ji = this.journalistInfluence;
+    if (type === 'press_conference') {
+      if (this.money < 4000) return { ok: false, reason: 'Need $4,000 City Funds.' };
+      this.money -= 4000;
+      ji.mayorHelpVoteMonths = Math.max(ji.mayorHelpVoteMonths || 0, 4);
+      ji.mayorHurtVoteMonths = 0;
+      this.addAlert(`📰 PRESS CONFERENCE HELD ($4k): Positive coverage boosts Mayor approval & +10% vote (4 mo)!`, 'combo');
+      this.recalculateAll();
+      return { ok: true };
+    }
+    if (type === 'pay_puff_pieces') {
+      if (this.aiJournalistAlignment !== 'corrupt') {
+        this.triggerCorruptionCrimeSurge(`Moral Journalist ${this.journalistName} exposed Mayor ${this.mayorName}'s cash-for-coverage bribe`);
+        ji.mayorHurtVoteMonths = 6;
+        return { ok: false, reason: `Moral Journalist ${this.journalistName} rejected your hush money and published an exposé (-15% vote & +20% crime)!` };
+      }
+      if (this.money < 12000) return { ok: false, reason: 'Need $12,000 City Funds.' };
+      this.money -= 12000;
+      this.journalistMoney = (this.journalistMoney || 0) + 12000;
+      ji.mayorPuffPact = true;
+      ji.mayorHelpVoteMonths = 6;
+      ji.mayorHurtVoteMonths = 0;
+      this.addAlert(`🟣 MEDIA PAYOFF ($12k): Corrupt Journalist ${this.journalistName} running pro-Mayor puff pieces (+10% vote, 6 mo)!`, 'warn');
+      this.recalculateAll();
+      return { ok: true };
+    }
+    return { ok: false, reason: 'Unknown press directive.' };
+  }
+
+  bmMediaAction(type) {
+    if (!this.journalistInfluence) this.journalistInfluence = this.createDefaultJournalistInfluence();
+    const ji = this.journalistInfluence;
+    if (type === 'sponsor_feature') {
+      if ((this.businessMoney || 0) < 12000) return { ok: false, reason: 'Need $12,000 Personal Cash.' };
+      this.businessMoney -= 12000;
+      ji.bizHelpProfitMonths = Math.max(ji.bizHelpProfitMonths || 0, 6);
+      ji.bizHurtProfitMonths = 0;
+      this.addAlert(`📰 SPONSORED COMMUNITY FEATURE ($12k): +15% Business Profit boost (6 mo)!`, 'combo');
+      this.recalculateAll();
+      return { ok: true };
+    }
+    if (type === 'greenwash_toggle') {
+      if (!ji.bizGreenwashPact && this.aiJournalistAlignment !== 'corrupt') {
+        this.triggerBusinessmanCorruptFailureLoss(`Moral Journalist ${this.journalistName} exposed ${this.businessmanName}'s attempted Greenwashing payoff`);
+        return { ok: false, reason: `Moral Journalist ${this.journalistName} exposed your Greenwash bribe! (-15% Business Income for 6 mo)` };
+      }
+      ji.bizGreenwashPact = !ji.bizGreenwashPact;
+      this.addAlert(ji.bizGreenwashPact ? `🟣 GREENWASH / PR SPIN ACTIVE ($3,500/mo): Corrupt factory pollution morale penalty HALVED & +12% profit!` : `Greenwash / PR Spin turned off.`, 'warn');
+      this.recalculateAll();
+      return { ok: true, enabled: ji.bizGreenwashPact };
+    }
+    return { ok: false, reason: 'Unknown media directive.' };
+  }
+
+  policeMediaAction(type) {
+    if (!this.journalistInfluence) this.journalistInfluence = this.createDefaultJournalistInfluence();
+    const ji = this.journalistInfluence;
+    if (type === 'crime_briefing') {
+      if ((this.policeCredibility || 0) < 180) return { ok: false, reason: 'Need 180 ★ Credibility.' };
+      this.policeCredibility -= 180;
+      ji.policeHelpCrimeMonths = Math.max(ji.policeHelpCrimeMonths || 0, 6);
+      ji.policeHurtCrimeMonths = 0;
+      this.addAlert(`📰 CRIME BRIEFING AIRED (180 ★): Citizen tip-lines cut citywide crime by -15% (6 mo)!`, 'combo');
+      this.recalculateAll();
+      return { ok: true };
+    }
+    if (type === 'bury_leaks') {
+      if (this.aiJournalistAlignment !== 'corrupt') {
+        this.triggerCorruptionCrimeSurge(`Moral Journalist ${this.journalistName} exposed Chief ${this.policeChiefName}'s attempt to silence the press`);
+        return { ok: false, reason: `Moral Journalist ${this.journalistName} refused your payoff and exposed the cover-up (+20% crime surge)!` };
+      }
+      if ((this.policeMoney || 0) < 10000) return { ok: false, reason: 'Need $10,000 Personal Funds.' };
+      this.policeMoney -= 10000;
+      this.journalistMoney = (this.journalistMoney || 0) + 10000;
+      ji.policeBuryPact = true;
+      ji.policeHurtCrimeMonths = 0;
+      if (this.policeInfluence) this.policeInfluence.corruptionCrimeSurgeMonths = 0;
+      this.addAlert(`🟣 PRESS PAYOFF ($10k): Corrupt Journalist ${this.journalistName} killed precinct scandal leaks!`, 'warn');
+      this.recalculateAll();
+      return { ok: true };
+    }
+    return { ok: false, reason: 'Unknown journalist directive.' };
+  }
+
+  billJournalistForNewMonth() {
+    if (!this.journalistInfluence) this.journalistInfluence = this.createDefaultJournalistInfluence();
+    const ji = this.journalistInfluence;
+    const cfg = CONFIG.JOURNALIST || {};
+
+    if ((ji.mayorHelpVoteMonths || 0) > 0) ji.mayorHelpVoteMonths--;
+    if ((ji.mayorHurtVoteMonths || 0) > 0) ji.mayorHurtVoteMonths--;
+    if ((ji.bizHelpProfitMonths || 0) > 0) ji.bizHelpProfitMonths--;
+    if ((ji.bizHurtProfitMonths || 0) > 0) ji.bizHurtProfitMonths--;
+    if ((ji.policeHelpCrimeMonths || 0) > 0) ji.policeHelpCrimeMonths--;
+    if ((ji.policeHurtCrimeMonths || 0) > 0) ji.policeHurtCrimeMonths--;
+    if ((ji.mayorStoryCooldownMonths || 0) > 0) ji.mayorStoryCooldownMonths--;
+    if ((ji.bizStoryCooldownMonths || 0) > 0) ji.bizStoryCooldownMonths--;
+    if ((ji.policeStoryCooldownMonths || 0) > 0) ji.policeStoryCooldownMonths--;
+    if ((ji.kingmakerMayorCooldownMonths || 0) > 0) ji.kingmakerMayorCooldownMonths--;
+    if ((ji.kingmakerChiefCooldownMonths || 0) > 0) ji.kingmakerChiefCooldownMonths--;
+
+    // Monthly stipend + active corrupt PR retainers
+    if (this.playerRole === 'journalist') {
+      this.journalistMoney = (this.journalistMoney || 0) + (cfg.monthlyStipend ?? 800);
+      if (ji.mayorPuffPact) {
+        this.journalistMoney += (cfg.mayorPuffIncomeMonthly ?? 3000);
+        this.journalistMoralScore = (this.journalistMoralScore ?? 10) - 3;
+      }
+      if (ji.bizGreenwashPact) {
+        this.journalistMoney += (cfg.bizGreenwashIncomeMonthly ?? 3500);
+        this.journalistMoralScore = (this.journalistMoralScore ?? 10) - 3;
+      }
+      if (ji.policeBuryPact) {
+        this.journalistMoney += (cfg.policeBuryScandalIncomeMonthly ?? 2500);
+        this.journalistMoralScore = (this.journalistMoralScore ?? 10) - 3;
+      }
+    } else if (ji.bizGreenwashPact) {
+      // Player/AI Business Man pays monthly Greenwash fee to AI Journalist
+      const fee = cfg.bizGreenwashIncomeMonthly ?? 3500;
+      if ((this.businessMoney || 0) >= fee) {
+        this.businessMoney -= fee;
+        this.journalistMoney = (this.journalistMoney || 0) + fee;
+      } else {
+        ji.bizGreenwashPact = false;
+      }
+    }
+  }
+
+  // Autonomous AI Journalist (Good vs Corrupt) — active whenever player is Mayor, Business Man, or Police Chief!
+  stepAIJournalist() {
+    if (this.playerRole === 'journalist') return;
+    if (this.day !== 1) return;
+    if (!this.journalistInfluence) this.journalistInfluence = this.createDefaultJournalistInfluence();
+    const ji = this.journalistInfluence;
+    const isGood = this.aiJournalistAlignment !== 'corrupt';
+
+    if (isGood) {
+      this.aiJournalistActivity = 'Investigating City Hall';
+      this.journalistTrust = (this.journalistTrust || 0) + 450;
+      // Good AI Journalist exposes corrupt players or spotlights clean governance!
+      if (this.getActiveMayorAlignment() === 'corrupt' && (ji.mayorStoryCooldownMonths || 0) <= 0 && Math.random() < 0.45) {
+        ji.mayorHurtVoteMonths = 6;
+        ji.mayorHelpVoteMonths = 0;
+        ji.mayorStoryCooldownMonths = 6;
+        ji.lastHeadline = { type: 'anti_mayor', tag: `📰 ${this.cityName.toUpperCase()} NEWS // EXPOSÉ`, title: `AI JOURNALIST ${this.journalistName.toUpperCase()} EXPOSES CORRUPT MAYOR!`, body: `Independent reporting from ${this.cityName} News hammered Mayor ${this.mayorName}'s re-election odds.` };
+        this.addAlert(`📰 AI JOURNALIST ${this.journalistName} (MORAL) published a damaging Mayor Exposé!`, 'warn');
+      } else if ((this.businessStats?.corruptCount || 0) > 0 && (ji.bizStoryCooldownMonths || 0) <= 0 && Math.random() < 0.45) {
+        this.aiJournalistActivity = 'Exposing Corrupt Shops';
+        ji.bizHurtProfitMonths = 6;
+        ji.bizHelpProfitMonths = 0;
+        ji.bizStoryCooldownMonths = 6;
+        ji.lastHeadline = { type: 'anti_mayor', tag: `📰 ${this.cityName.toUpperCase()} NEWS // WATCHDOG`, title: `CONSUMER EXPOSÉ SLAMS ${this.businessmanName.toUpperCase()}'S CORRUPT SHOPS!`, body: `${this.journalistName} exposed corrupt business practices across Metrovale.` };
+        this.addAlert(`📰 AI JOURNALIST ${this.journalistName} (MORAL) ran a Business Watchdog Exposé!`, 'warn');
+      } else if (this.getPoliceAlignment() === 'good' && (ji.policeStoryCooldownMonths || 0) <= 0 && Math.random() < 0.35) {
+        this.aiJournalistActivity = 'Profiling Metrovale P.D.';
+        ji.policeHelpCrimeMonths = 6;
+        ji.policeStoryCooldownMonths = 6;
+        this.addAlert(`📰 AI JOURNALIST ${this.journalistName} (MORAL) aired a Hero Precinct Profile!`, 'info');
+      } else {
+        this.aiJournalistActivity = 'Hunting Street Scoops';
+      }
+    } else {
+      // Corrupt AI Journalist chases ratings & cash!
+      this.aiJournalistActivity = 'Spinning Tabloid Clickbait';
+      this.journalistMoney = (this.journalistMoney || 0) + 18000;
+      if ((ji.policeStoryCooldownMonths || 0) <= 0 && Math.random() < 0.35) {
+        this.aiJournalistActivity = 'Airing Crime Fearmongering';
+        ji.policeHurtCrimeMonths = 6;
+        ji.policeStoryCooldownMonths = 8;
+        ji.lastHeadline = { type: 'anti_mayor', tag: `🟣 ${this.cityName.toUpperCase()} TABLOID // PANIC`, title: `FEARMONGERING SPECIAL: Tabloid Panic Stokes City Crime!`, body: `Corrupt Journalist ${this.journalistName} hyped crime hysteria for ad ratings.` };
+        this.addAlert(`🟣 AI JOURNALIST ${this.journalistName} (CORRUPT) aired Crime Fearmongering!`, 'warn');
+      } else if (!ji.bizGreenwashPact && (this.businessStats?.ownedCount || 0) > 0 && (ji.bizStoryCooldownMonths || 0) <= 0 && Math.random() < 0.30) {
+        this.aiJournalistActivity = 'Running Corporate Smears';
+        ji.bizHurtProfitMonths = 6;
+        ji.bizStoryCooldownMonths = 8;
+        this.addAlert(`🟣 AI JOURNALIST ${this.journalistName} (CORRUPT) published a Tabloid Smear on ${this.businessmanName}!`, 'warn');
       }
     }
   }
@@ -1211,9 +4294,9 @@ class CityWorld {
         fieldProgress: 0,
         stages: puzzle ? puzzle.stages : [],
         stage4: puzzle ? puzzle.stage4 : { arrestSummary: '', bribeOfferFlavor: '' },
-        credibilityGain: 20,
+        credibilityGain: 75,
         bribeAmount: bribe,
-        credibilityPenaltyOnBribe: 8,
+        credibilityPenaltyOnBribe: 15,
         createdTick: this.tickCount
       };
       this.policePendingCases.push(caseObj);
@@ -1272,9 +4355,9 @@ class CityWorld {
         fieldProgress: 0,
         stages: puzzle ? puzzle.stages : [],
         stage4: puzzle ? puzzle.stage4 : { arrestSummary: '', bribeOfferFlavor: '' },
-        credibilityGain: 26,
+        credibilityGain: 110,
         bribeAmount: 10500,
-        credibilityPenaltyOnBribe: 10,
+        credibilityPenaltyOnBribe: 20,
         createdTick: this.tickCount
       };
       this.policePendingCases.push(caseObj);
@@ -1312,9 +4395,9 @@ class CityWorld {
       fieldProgress: 0,
       stages: puzzle ? puzzle.stages : [],
       stage4: puzzle ? puzzle.stage4 : { arrestSummary: '', bribeOfferFlavor: '' },
-      credibilityGain: 22,
+      credibilityGain: 85,
       bribeAmount: bribeAmt,
-      credibilityPenaltyOnBribe: 7,
+      credibilityPenaltyOnBribe: 15,
       crimeReductionRadius: cfg.repeatOffenderRadius ?? 10,
       crimeReductionPct: cfg.repeatOffenderCrimeReduction ?? 0.20,
       durationDays: cfg.repeatOffenderDurationDays ?? 720,
@@ -1427,9 +4510,10 @@ class CityWorld {
 
     if (choice === 'bribe') {
       const amt = c.bribeAmount || 5000;
-      const pen = c.credibilityPenaltyOnBribe || 7;
+      const pen = c.credibilityPenaltyOnBribe || 15;
       this.policeMoney = (this.policeMoney || 0) + amt;
       this.policeCredibility = Math.max(0, (this.policeCredibility || 0) - pen);
+      this.policeMoralScore = (this.policeMoralScore ?? 10) - 20;
       if (!Array.isArray(this.policeCrimeHeatZones)) this.policeCrimeHeatZones = [];
       this.policeCrimeHeatZones.push({
         id: `hz_${this.policeNextId++}`,
@@ -1456,8 +4540,9 @@ class CityWorld {
         { x: c.x, y: c.y }
       );
     } else {
-      const cred = c.credibilityGain || 20;
-      this.policeCredibility = Math.min(999, (this.policeCredibility || 0) + cred);
+      const cred = c.credibilityGain || 75;
+      this.policeCredibility = (this.policeCredibility || 0) + cred; // Uncapped Credibility!
+      this.policeMoralScore = (this.policeMoralScore ?? 10) + 15;
 
       if (c.kind === 'repeat_offender') {
         if (!Array.isArray(this.policeSuppressionZones)) this.policeSuppressionZones = [];
@@ -2360,13 +5445,23 @@ class CityWorld {
     // Apply Police Chief 1-Week Patrol Coverage (stops up to 85% of crime * distance effectiveness for 7 days after patrol!)
     const patrolMap = this.policeTilePatrol || {};
     const patrolRedMax = CONFIG.POLICE_CHIEF?.patrolCrimeReduction ?? 0.85;
+    const crimeSurgeMult = (this.policeInfluence?.corruptionCrimeSurgeMonths || 0) > 0
+      ? (1 + (CONFIG.POLICE_CHIEF?.corruptionCrimeSurgePct ?? 0.20))
+      : 1.0;
+    const ji = this.journalistInfluence || {};
+    const jCfg = CONFIG.JOURNALIST || {};
+    const stackedCrimeMult = Math.max(0.70, Math.min(1.30, 1 + (Number(ji.stackedCrimeMod) || 0)));
+    const jourCrimeMult = ((ji.policeHelpCrimeMonths || 0) > 0
+      ? (1 - (jCfg.policeHelpCrimePct ?? 0.15))
+      : ((ji.policeHurtCrimeMonths || 0) > 0 ? (1 + (jCfg.policeHurtCrimePct ?? 0.15)) : 1.0)) * stackedCrimeMult;
+    const pollMoraleFactor = ji.bizGreenwashPact ? 0.225 : 0.45;
 
     const taxPenalty = (this.taxRate - 9) * 2.5;
     for (let y = 0; y < this.size; y++) {
       for (let x = 0; x < this.size; x++) {
         const t = this.grid[y][x];
         t.pollution = Math.max(0, Math.min(100, Math.round(t.pollution)));
-        let rawCrime = t.crime + policeEquipDelta + policeSlowdownDelta;
+        let rawCrime = (t.crime + policeEquipDelta + policeSlowdownDelta) * crimeSurgeMult * jourCrimeMult;
         const pInfo = patrolMap[`${x},${y}`];
         if (pInfo && pInfo.daysLeft > 0 && rawCrime > 0) {
           const eff = Math.max(0.25, Math.min(1.0, pInfo.effectiveness || 1.0));
@@ -2378,7 +5473,7 @@ class CityWorld {
 
         let m = t.morale + dissentMoraleDelta;
         m += (t.health - 50) * 0.28;
-        m -= t.pollution * 0.45;
+        m -= t.pollution * pollMoraleFactor;
         m -= t.crime * 0.4;
         m -= Math.max(0, t.traffic - 55) * 0.25;
         m -= taxPenalty;
@@ -2632,7 +5727,11 @@ class CityWorld {
       monthlyIncome: Math.round(monthlyBusinessIncome),
       monthlyLoanPayments: Math.round(monthlyLoanPayments),
       monthlyCorpTax: estimatedCorpTax,
-      netMonthlyCashFlow: Math.round(monthlyBusinessIncome - monthlyLoanPayments - estimatedCorpTax),
+      netMonthlyCashFlow: (() => {
+        const rawNet = monthlyBusinessIncome - monthlyLoanPayments - estimatedCorpTax;
+        const bizMod = Math.max(-0.30, Math.min(0.30, Number(this.journalistInfluence?.stackedBizNetIncomeMod) || 0));
+        return Math.round(rawNet >= 0 ? rawNet * (1 + bizMod) : rawNet * (1 - bizMod));
+      })(),
       totalDebt: Math.round(totalBusinessDebt),
       creditLimit,
       availableCredit,
@@ -2736,6 +5835,28 @@ class CityWorld {
     }
     if (mc.permitFreeze && mc.permitFreezePaid) {
       mayorPenaltyMult *= (1 - (mcCfg.permitFreeze?.incomePenaltyPct ?? 0.15));
+    }
+    const pi = this.policeInfluence || {};
+    const piCfg = CONFIG.POLICE_INFLUENCE || {};
+    if ((pi.bizProfitPenaltyMonths || 0) > 0) {
+      mayorPenaltyMult *= (1 - (piCfg.investigateBusiness?.profitLossPct ?? 0.20));
+    }
+    if ((this.bmInfluence?.corruptFailureLossMonths || 0) > 0) {
+      mayorPenaltyMult *= (1 - (CONFIG.POLICE_CHIEF?.bmCorruptFailureLossPct ?? 0.15));
+    }
+    if (pi.commercialEscorts && pi.commercialEscortsPaid) {
+      mayorPenaltyMult *= (1 + (piCfg.commercialEscorts?.profitBoostPct ?? 0.12));
+    }
+    const ji = this.journalistInfluence || {};
+    const jCfg = CONFIG.JOURNALIST || {};
+    if ((ji.bizHelpProfitMonths || 0) > 0) {
+      mayorPenaltyMult *= (1 + (jCfg.bizHelpProfitPct ?? 0.15));
+    }
+    if (ji.bizGreenwashPact) {
+      mayorPenaltyMult *= 1.12;
+    }
+    if ((ji.bizHurtProfitMonths || 0) > 0) {
+      mayorPenaltyMult *= (1 - (jCfg.bizHurtProfitPct ?? 0.20));
     }
     const baseGoodIncome = scaleDef.baseIncome;
     const baseCorruptIncome = scaleDef.baseIncome * 2;
@@ -2956,7 +6077,14 @@ class CityWorld {
     const kickbackPct = mc.backroomDeal ? (CONFIG.MAYOR_COMMUNITY?.backroomDeal?.kickbackPct ?? 0.04) : 0;
     const kickbackPaid = (mc.backroomDeal && netBeforeCorpTax > 0) ? Math.round(netBeforeCorpTax * kickbackPct) : 0;
 
-    this.businessMoney += Math.round(netBeforeCorpTax - corpTaxPaid - kickbackPaid);
+    const rawNetBusinessCash = netBeforeCorpTax - corpTaxPaid - kickbackPaid;
+    const jourBizNetMod = Math.max(-0.30, Math.min(0.30, Number(this.journalistInfluence?.stackedBizNetIncomeMod) || 0));
+    const adjustedNetBusinessCash = Math.round(
+      rawNetBusinessCash >= 0
+        ? rawNetBusinessCash * (1 + jourBizNetMod)
+        : rawNetBusinessCash * (1 - jourBizNetMod)
+    );
+    this.businessMoney += adjustedNetBusinessCash;
     if (corpTaxPaid + kickbackPaid > 0) {
       // Real cash flow: Corporate Tax (and any Backroom Deal kickback) goes directly into City Funds
       this.money += (corpTaxPaid + kickbackPaid);
@@ -3429,6 +6557,9 @@ class CityWorld {
     const mayorIsGood = this.aiMayorAlignment !== 'corrupt';
 
     // 1. Adjust Business Subsidy, Corporate Tax, and Income Tax (with Crisis Response to Business Man sabotage)
+    if (this.policeInfluence?.pendingStationLobby) {
+      this.buildLobbiedPoliceStation();
+    }
     this.updateAIMayorSubsidies();
     const bmInf = this.bmInfluence || {};
     const underSabotage = Boolean(
@@ -4472,6 +7603,13 @@ class CityWorld {
               this.bmCampaignMonthsActive[opt.id] = Math.min(12, (this.bmCampaignMonthsActive[opt.id] || 0) + 1);
             }
           }
+          if (this.playerRole === 'police') {
+            for (const opt of this.getPoliceCampaignOptions()) {
+              if (this.policeActiveCampaignOptions?.[opt.id] && this.policePaidThisMonth?.[opt.id]) {
+                this.policeCampaignMonthsActive[opt.id] = Math.min(12, (this.policeCampaignMonthsActive[opt.id] || 0) + 1);
+              }
+            }
+          }
         }
       }
       // Record completed month for Business Man's Influence options (anti-cheese accumulation)
@@ -4499,12 +7637,17 @@ class CityWorld {
           this.bmActiveCampaignOptions = {};
           this.bmCampaignMonthsActive = {};
           this.bmPaidThisMonth = {};
+          this.policeActiveCampaignOptions = {};
+          this.policeCampaignMonthsActive = {};
+          this.policePaidThisMonth = {};
         } else {
           // Odd Year Jan 1 -> Start of 12-Month Election Year!
           this.campaignMonthsActive = {};
           this.paidThisMonth = {};
           this.bmCampaignMonthsActive = {};
           this.bmPaidThisMonth = {};
+          this.policeCampaignMonthsActive = {};
+          this.policePaidThisMonth = {};
           if (this.playerRole === 'mayor') {
             this.billActiveCampaignOptionsForNewMonth();
             if (this.playerRunningForMayor) {
@@ -4512,6 +7655,13 @@ class CityWorld {
             }
             this.speed = 0;
             this.pendingOddYearAdvisorPrompt = true;
+          } else if (this.playerRole === 'police') {
+            this.selectAICampaignOptions();
+            if (this.playerRunningForMayor) {
+              this.billActivePoliceCampaignOptionsForNewMonth();
+              this.speed = 0;
+              this.pendingOddYearPolicePrompt = true;
+            }
           } else {
             this.selectAICampaignOptions();
             if (this.playerRunningForMayor) {
@@ -4521,11 +7671,19 @@ class CityWorld {
             }
           }
         }
+        // Silently compress Journalist stacked base percentage modifiers annually (max 0.91x - 1.09x, quantized to 0/±0.03/±0.06/±0.09)
+        this.applyAnnualJournalistStoryImpactDecay();
       } else if (this.year % 2 === 1) {
         // Months 2..12 of Odd (Election) Years -> Bill active campaign options for the new month
         this.paidThisMonth = {};
         this.bmPaidThisMonth = {};
-        if (this.playerRole !== 'mayor') {
+        this.policePaidThisMonth = {};
+        if (this.playerRole === 'police') {
+          this.selectAICampaignOptions();
+          if (this.playerRunningForMayor) {
+            this.billActivePoliceCampaignOptionsForNewMonth();
+          }
+        } else if (this.playerRole !== 'mayor') {
           this.selectAICampaignOptions();
           if (this.playerRunningForMayor) {
             this.billActiveBusinessCampaignOptionsForNewMonth();
@@ -4540,11 +7698,14 @@ class CityWorld {
         // Months 2..12 of Even (Non-Election) Years -> No campaign spending
         this.paidThisMonth = {};
         this.bmPaidThisMonth = {};
+        this.policePaidThisMonth = {};
       }
 
-      // Bill active monthly Business Influence & Mayor Community options
+      // Bill active monthly Business Influence, Mayor Community & Police Chief Influence options
       this.billBusinessInfluenceForNewMonth();
       this.billMayorCommunityForNewMonth();
+      this.billPoliceInfluenceForNewMonth();
+      this.billJournalistForNewMonth();
 
       this.stats.historyPop.push(this.population);
       this.stats.historyFunds.push(this.money);
@@ -4645,12 +7806,23 @@ class CityWorld {
 
     if (this.playerRole === 'businessman') {
       this.stepAIMayor();
+      this.stepAIPoliceChief();
+      this.stepAIJournalist();
     } else if (this.playerRole === 'mayor') {
       this.stepAIBusinessman();
+      this.stepAIPoliceChief();
+      this.stepAIJournalist();
     } else if (this.playerRole === 'police') {
       this.stepAIMayor();
       this.stepAIBusinessman();
       this.stepPoliceChiefOperations();
+      this.stepAIJournalist();
+    } else if (this.playerRole === 'journalist') {
+      // Wild Card Journalist watches & manipulates ALL THREE other active AI roles!
+      this.stepAIMayor();
+      this.stepAIBusinessman();
+      this.stepAIPoliceChief();
+      this.ensureJournalistActiveStories();
     }
 
     this.recalculateAll();
@@ -4824,7 +7996,12 @@ class CityWorld {
   }
 
   resetCampaignState() {
+    this.speed = 1;
     this.mayorStanding = null;
+    this.hasPlayedBusinessmanBefore = false;
+    this.hasPlayedPoliceBefore = false;
+    this.hasPlayedJournalistBefore = false;
+    this.previousPlayerBusinessState = null;
     this.activeCampaignOptions = {};
     this.paidThisMonth = {};
     this.campaignMonthsActive = {};
@@ -5228,6 +8405,40 @@ class CityWorld {
       inf.supportGoodwill = Math.max(0, inf.supportGoodwill - 2);
     }
 
+    // Decrement Corrupt Business Man Failure Income Loss timer & bill Police Protection Pact
+    if ((inf.corruptFailureLossMonths || 0) > 0) inf.corruptFailureLossMonths--;
+    if ((inf.policeGoodwill || 0) > 0) inf.policeGoodwill = Math.max(0, inf.policeGoodwill - 1);
+
+    inf.policeProtectionPaid = false;
+    if (inf.policeProtectionPact) {
+      if (this.playerRole !== 'police' && this.aiPoliceAlignment !== 'corrupt') {
+        inf.policeProtectionPact = false;
+      } else {
+        const corruptCount = this.businessStats?.corruptCount || 0;
+        const pCfg = CONFIG.POLICE_INFLUENCE?.protectionPact || { baseMonthlyIncome: 2000, perCorruptBizIncome: 400 };
+        const pCost = pCfg.baseMonthlyIncome + corruptCount * pCfg.perCorruptBizIncome;
+        if ((this.businessMoney || 0) >= pCost) {
+          this.businessMoney -= pCost;
+          this.policeMoney = (this.policeMoney || 0) + pCost;
+          inf.policeProtectionPaid = true;
+          inf.totalInfluenceSpent = (inf.totalInfluenceSpent || 0) + pCost;
+        } else {
+          inf.policeProtectionPact = false;
+          if (this.policeInfluence) this.policeInfluence.protectionPact = false;
+          if (this.playerRole === 'businessman') this.addAlert(`Police Protection Pact ($${pCost.toLocaleString()}/mo) cancelled (insufficient cash).`, 'warn');
+        }
+      }
+    }
+
+    // Corrupt Business Man Sabotage Backfire Risk (12%/mo when running Leak Scandal or Police Slowdown):
+    // Exposes corporate foul play -> -15% Business Income Loss (6 mo) + +20% Crime Surge!
+    if ((inf.leakScandalPaid || inf.policeSlowdownPaid) && Math.random() < 0.12) {
+      this.triggerBusinessmanCorruptFailureLoss(`Leaked corporate dirty-tricks trail tied back to ${this.businessmanName || 'Vance'}'s empire`);
+      if (inf.policeSlowdownPaid) {
+        this.triggerCorruptionCrimeSurge(`Exposed police slowdown bribes emboldened street gangs across Metrovale`);
+      }
+    }
+
     this.updateAIMayorSubsidies();
   }
 
@@ -5447,6 +8658,10 @@ class CityWorld {
     const tax = this.taxRate ?? 9;
 
     const headlines = [];
+
+    if (this.policeInfluence?.lastHeadline) {
+      headlines.push(this.policeInfluence.lastHeadline);
+    }
 
     if (puffPiecesActive) {
       headlines.push({
@@ -5683,13 +8898,32 @@ class CityWorld {
       campaignDelta += (monthsOn * opt.monthlyMod) - (monthsOff * opt.monthlyMod);
     }
 
-    // If the Business Man (player or AI) is running for Mayor, subtract their campaign impact (5x base) from the incumbent Mayor's vote share
+    // If the Business Man or Police Chief (human or AI) is running for Mayor, subtract their campaign impact from the incumbent Mayor's vote share
     let challengerDelta = 0;
     if (this.playerRunningForMayor) {
-      const bmCat = this.getActiveBusinessCampaignCategory();
-      for (const opt of this.getBusinessCampaignOptions()) {
-        if (bmCat && opt.category !== bmCat) continue;
-        const monthsOn = Math.min(12, Math.max(0, this.bmCampaignMonthsActive?.[opt.id] || 0));
+      if (this.playerRole === 'police') {
+        const polCat = this.getActivePoliceCampaignCategory();
+        for (const opt of this.getPoliceCampaignOptions()) {
+          if (polCat && opt.category !== polCat) continue;
+          const monthsOn = Math.min(12, Math.max(0, this.policeCampaignMonthsActive?.[opt.id] || 0));
+          challengerDelta += monthsOn * opt.monthlyMod;
+        }
+        if ((this.policeInfluence?.oversightPenaltyMonths || 0) > 0) {
+          challengerDelta = Math.max(0, challengerDelta - 10);
+        }
+      } else {
+        const bmCat = this.getActiveBusinessCampaignCategory();
+        for (const opt of this.getBusinessCampaignOptions()) {
+          if (bmCat && opt.category !== bmCat) continue;
+          const monthsOn = Math.min(12, Math.max(0, this.bmCampaignMonthsActive?.[opt.id] || 0));
+          challengerDelta += monthsOn * opt.monthlyMod;
+        }
+      }
+    } else if (this.aiPoliceRunningForMayor && this.playerRole !== 'police') {
+      const polCat = this.aiPoliceAlignment === 'corrupt' ? 'corrupt' : 'moral';
+      for (const opt of this.getPoliceCampaignOptions()) {
+        if (opt.category !== polCat) continue;
+        const monthsOn = Math.min(12, Math.max(0, this.policeCampaignMonthsActive?.[opt.id] || 0));
         challengerDelta += monthsOn * opt.monthlyMod;
       }
     }
@@ -5732,8 +8966,58 @@ class CityWorld {
       inf.leakScandalMonths = 0;
     }
 
-    const finalVotePct = Math.max(0, Math.min(100, Number((baseVote + campaignDelta - challengerDelta - avgHiddenTaxPenalty + influenceVoteDelta).toFixed(2))));
-    const mayorWon = finalVotePct >= 50;
+    // Police Chief's handling of city crime directly affects the incumbent Mayor's vote share!
+    const crimeGrade = this.stats?.crimeGrade || 'B';
+    const crimeVoteMod = crimeGrade === 'S' ? 3 : (crimeGrade === 'A' ? 1 : (crimeGrade === 'B' ? 0 : (crimeGrade === 'C' ? -4 : (crimeGrade === 'D' ? -8 : -14))));
+    influenceVoteDelta += crimeVoteMod;
+
+    let mayorBarredByImpeachment = false;
+    if (this.policeInfluence) {
+      const pi = this.policeInfluence;
+      if ((pi.endorseMayorMonths || 0) > 0) {
+        influenceVoteDelta += Math.min(6, pi.endorseMayorMonths * 0.5);
+        pi.endorseMayorMonths = 0;
+      }
+      if ((pi.mayorBadPressMonths || 0) > 0) {
+        influenceVoteDelta -= (CONFIG.POLICE_INFLUENCE?.investigateMayor?.votePenalty ?? 15);
+      }
+      if (pi.mayorIneligibleNextElection) {
+        mayorBarredByImpeachment = true;
+        pi.mayorIneligibleNextElection = false;
+      }
+    }
+
+    // Wild Card Journalist & Media Mogul Kingmaker Election Impact!
+    let forcedKingmakerAlign = null;
+    if (this.journalistInfluence) {
+      const ji = this.journalistInfluence;
+      const jCfg = CONFIG.JOURNALIST || {};
+      if ((ji.mayorHelpVoteMonths || 0) > 0 || ji.mayorPuffPact) {
+        influenceVoteDelta += (jCfg.mayorHelpVoteBonus ?? 10);
+      }
+      if ((ji.mayorHurtVoteMonths || 0) > 0) {
+        influenceVoteDelta -= (jCfg.mayorHurtVotePenalty ?? 15);
+      }
+      if (ji.kingmakerForcedMayorAlign) {
+        forcedKingmakerAlign = ji.kingmakerForcedMayorAlign;
+        if (this.getActiveMayorAlignment() !== forcedKingmakerAlign) {
+          influenceVoteDelta -= 25; // Massive Media Mogul Kingmaker blitz against opposing incumbent!
+        } else {
+          influenceVoteDelta += 18; // Kingmaker protects hand-picked aligned incumbent!
+        }
+        ji.kingmakerForcedMayorAlign = null;
+      }
+    }
+
+    const aiChiefRan = Boolean(this.aiPoliceRunningForMayor && this.playerRole !== 'police');
+    this.aiPoliceRunningForMayor = false;
+    this.policeCampaignMonthsActive = {};
+
+    const rawVotePreMod = Math.max(0, Math.min(100, baseVote + campaignDelta - challengerDelta - avgHiddenTaxPenalty + influenceVoteDelta));
+    const stackedMayorMult = Math.max(0.70, Math.min(1.30, 1 + (Number(this.journalistInfluence?.stackedMayorVoteMod) || 0)));
+    const rawVotePct = Math.max(0, Math.min(100, Number((rawVotePreMod * stackedMayorMult).toFixed(2))));
+    const finalVotePct = mayorBarredByImpeachment ? 0 : rawVotePct;
+    const mayorWon = !mayorBarredByImpeachment && finalVotePct >= 50;
 
     // Pause simulation so the player sees the election outcome
     this.speed = 0;
@@ -5781,22 +9065,34 @@ class CityWorld {
         const bmRanAgainstMayor = Boolean(this.playerRunningForMayor);
         const newAiAlign = bmRanAgainstMayor
           ? (this.aiBusinessmanAlignment === 'corrupt' ? 'corrupt' : 'good')
-          : (Math.random() < 0.5 ? 'good' : 'corrupt');
+          : (aiChiefRan
+            ? (this.aiPoliceAlignment === 'corrupt' ? 'corrupt' : 'good')
+            : (Math.random() < 0.5 ? 'good' : 'corrupt'));
         const newAiName = bmRanAgainstMayor
           ? (this.businessmanName || this.pickRandomAIMayorName(this.mayorName))
-          : this.pickRandomAIMayorName(this.mayorName);
+          : (aiChiefRan
+            ? (this.policeChiefName || this.pickRandomAIMayorName(this.mayorName))
+            : this.pickRandomAIMayorName(this.mayorName));
+        if (aiChiefRan && !bmRanAgainstMayor) {
+          // Promoted AI Chief becomes Mayor; appoint a fresh AI Police Chief!
+          this.policeChiefName = this.pickRandomPoliceChiefName(newAiName);
+          this.aiPoliceAlignment = Math.random() < 0.5 ? 'good' : 'corrupt';
+        }
         this.playerRunningForMayor = false;
         this.pendingElectionResult = {
           year: this.year,
           wasPlayerMayor: true,
           mayorWon: false,
+          mayorBarredByImpeachment,
           mayorName: this.mayorName || 'Charles',
           votePct: finalVotePct,
           newAiName,
           newAiAlign
         };
         this.addAlert(
-          `ELECTION ${this.year}: Mayor ${this.mayorName || 'Charles'} received ${finalVotePct.toFixed(1)}% of the vote and lost the election!`,
+          mayorBarredByImpeachment
+            ? `ELECTION ${this.year}: Mayor ${this.mayorName || 'Charles'} was BARRED from re-election by Impeachment Hearing! New Mayor ${newAiName} has taken City Hall.`
+            : `ELECTION ${this.year}: Mayor ${this.mayorName || 'Charles'} received ${finalVotePct.toFixed(1)}% of the vote and lost the election!`,
           'danger'
         );
       }
@@ -5823,7 +9119,9 @@ class CityWorld {
         const oldMayorName = this.mayorName || 'Charles';
         if (this.playerRunningForMayor) {
           // Player ran for office from another role and is assumed the winner -> switches to Mayor role!
-          const newPlayerMayor = this.businessmanName || 'Vance';
+          const newPlayerMayor = this.playerRole === 'police'
+            ? (this.policeChiefName || 'Mercer')
+            : (this.businessmanName || 'Vance');
           this.playerRunningForMayor = false;
           this.pendingElectionResult = {
             year: this.year,
@@ -5839,9 +9137,19 @@ class CityWorld {
             'combo'
           );
         } else {
-          // Replace Computer Mayor with a new randomly Good or Corrupt Computer Mayor
-          const newAiAlign = Math.random() < 0.5 ? 'good' : 'corrupt';
-          const newAiName = this.pickRandomAIMayorName(oldMayorName);
+          // Replace Computer Mayor with Kingmaker's chosen alignment, AI Police Chief, or random AI Mayor
+          const newAiAlign = forcedKingmakerAlign
+            ? forcedKingmakerAlign
+            : (aiChiefRan
+              ? (this.aiPoliceAlignment === 'corrupt' ? 'corrupt' : 'good')
+              : (Math.random() < 0.5 ? 'good' : 'corrupt'));
+          const newAiName = aiChiefRan
+            ? (this.policeChiefName || this.pickRandomAIMayorName(oldMayorName))
+            : this.pickRandomAIMayorName(oldMayorName);
+          if (aiChiefRan) {
+            this.policeChiefName = this.pickRandomPoliceChiefName(newAiName);
+            this.aiPoliceAlignment = Math.random() < 0.5 ? 'good' : 'corrupt';
+          }
           this.mayorName = newAiName;
           this.aiMayorAlignment = newAiAlign;
           this.mayorStanding = newAiAlign === 'corrupt' ? 'corrupt' : 'moral';
@@ -5851,6 +9159,7 @@ class CityWorld {
             year: this.year,
             wasPlayerMayor: false,
             mayorWon: false,
+            mayorBarredByImpeachment,
             playerElectedMayor: false,
             oldMayorName,
             mayorName: newAiName,
@@ -5858,7 +9167,9 @@ class CityWorld {
             votePct: finalVotePct
           };
           this.addAlert(
-            `ELECTION ${this.year}: Mayor ${oldMayorName} lost (${finalVotePct.toFixed(1)}%)! New Mayor ${newAiName} has taken office.`,
+            mayorBarredByImpeachment
+              ? `ELECTION ${this.year}: Mayor ${oldMayorName} was BARRED from re-election! New Mayor ${newAiName} has taken office.`
+              : `ELECTION ${this.year}: Mayor ${oldMayorName} lost (${finalVotePct.toFixed(1)}%)! ${aiChiefRan ? `Former Police Chief ${newAiName}` : `New Mayor ${newAiName}`} has taken office.`,
             'warn'
           );
         }
@@ -6246,7 +9557,12 @@ class CityWorld {
       businessMoney: this.businessMoney ?? (CONFIG.BUSINESS_STARTING_CASH || 20000),
       policeChiefName: this.policeChiefName || 'Mercer',
       policeMoney: this.policeMoney ?? (CONFIG.POLICE_CHIEF?.startingFunds ?? 5000),
-      policeCredibility: this.policeCredibility ?? (CONFIG.POLICE_CHIEF?.startingCredibility ?? 50),
+      policeCredibility: this.policeCredibility ?? (CONFIG.POLICE_CHIEF?.startingCredibility ?? 100),
+      policeMoralScore: this.policeMoralScore ?? 10,
+      policeInfluence: this.policeInfluence ? { ...this.policeInfluence } : this.createDefaultPoliceInfluence(),
+      policeActiveCampaignOptions: this.policeActiveCampaignOptions || {},
+      policePaidThisMonth: this.policePaidThisMonth || {},
+      policeCampaignMonthsActive: this.policeCampaignMonthsActive || {},
       policeAssignments: Array.isArray(this.policeAssignments) ? this.policeAssignments : [],
       policeSuppressionZones: Array.isArray(this.policeSuppressionZones) ? this.policeSuppressionZones : [],
       policeCrimeHeatZones: Array.isArray(this.policeCrimeHeatZones) ? this.policeCrimeHeatZones : [],
@@ -6258,7 +9574,27 @@ class CityWorld {
       aiMayorAlignment: this.aiMayorAlignment || 'good',
       aiBusinessmanAlignment: this.aiBusinessmanAlignment || 'good',
       aiBusinessmanStance: this.aiBusinessmanStance || 'neutral',
+      aiPoliceAlignment: this.aiPoliceAlignment || 'good',
+      aiPoliceStance: this.aiPoliceStance || 'watchdog',
+      aiPoliceActivity: this.aiPoliceActivity || 'Dispatching Patrols',
+      aiPoliceRunningForMayor: Boolean(this.aiPoliceRunningForMayor),
+      policeUpgrades: this.policeUpgrades ? { ...this.policeUpgrades } : { interceptorCruisers: false, forensicsLab: false, dispatchGrid: false },
+      journalistName: this.journalistName || 'Sloane',
+      journalistMoney: this.journalistMoney ?? (CONFIG.JOURNALIST?.startingFunds ?? 2500),
+      journalistTrust: this.journalistTrust ?? (CONFIG.JOURNALIST?.startingTrust ?? 100),
+      journalistMoralScore: this.journalistMoralScore ?? 10,
+      journalistNetworkTier: this.journalistNetworkTier || 1,
+      journalistLeads: Array.isArray(this.journalistLeads) ? this.journalistLeads : [],
+      journalistActiveStories: Array.isArray(this.journalistActiveStories) ? this.journalistActiveStories : [],
+      journalistReadyStories: Array.isArray(this.journalistReadyStories) ? this.journalistReadyStories : [],
+      journalistPublishedStories: Array.isArray(this.journalistPublishedStories) ? this.journalistPublishedStories : [],
+      journalistLastEditionDay: this.journalistLastEditionDay ?? -999,
+      journalistInfluence: this.journalistInfluence ? { ...this.journalistInfluence } : this.createDefaultJournalistInfluence(),
+      aiJournalistAlignment: this.aiJournalistAlignment || 'good',
+      aiJournalistActivity: this.aiJournalistActivity || 'Hunting Street Scoops',
       hasPlayedBusinessmanBefore: Boolean(this.hasPlayedBusinessmanBefore),
+      hasPlayedPoliceBefore: Boolean(this.hasPlayedPoliceBefore),
+      hasPlayedJournalistBefore: Boolean(this.hasPlayedJournalistBefore),
       previousPlayerBusinessState: this.previousPlayerBusinessState || null,
       businessSubsidy: this.businessSubsidy ?? 0,
       commSubsidy: this.businessSubsidy ?? 0,
@@ -6306,7 +9642,12 @@ class CityWorld {
     this.businessMoney = data.businessMoney ?? (CONFIG.BUSINESS_STARTING_CASH || 20000);
     this.policeChiefName = data.policeChiefName || 'Mercer';
     this.policeMoney = data.policeMoney ?? (CONFIG.POLICE_CHIEF?.startingFunds ?? 5000);
-    this.policeCredibility = data.policeCredibility ?? (CONFIG.POLICE_CHIEF?.startingCredibility ?? 50);
+    this.policeCredibility = data.policeCredibility ?? (CONFIG.POLICE_CHIEF?.startingCredibility ?? 100);
+    this.policeMoralScore = data.policeMoralScore ?? 10;
+    this.policeInfluence = data.policeInfluence ? { ...this.createDefaultPoliceInfluence(), ...data.policeInfluence } : this.createDefaultPoliceInfluence();
+    this.policeActiveCampaignOptions = data.policeActiveCampaignOptions || {};
+    this.policePaidThisMonth = data.policePaidThisMonth || {};
+    this.policeCampaignMonthsActive = data.policeCampaignMonthsActive || {};
     this.policeAssignments = Array.isArray(data.policeAssignments) ? data.policeAssignments : [];
     this.policeSuppressionZones = Array.isArray(data.policeSuppressionZones) ? data.policeSuppressionZones : [];
     this.policeCrimeHeatZones = Array.isArray(data.policeCrimeHeatZones) ? data.policeCrimeHeatZones : [];
@@ -6318,7 +9659,29 @@ class CityWorld {
     this.aiMayorAlignment = data.aiMayorAlignment || 'good';
     this.aiBusinessmanAlignment = data.aiBusinessmanAlignment || (Math.random() < 0.5 ? 'good' : 'corrupt');
     this.aiBusinessmanStance = data.aiBusinessmanStance || 'neutral';
+    this.aiPoliceAlignment = data.aiPoliceAlignment || (Math.random() < 0.5 ? 'good' : 'corrupt');
+    this.aiPoliceStance = data.aiPoliceStance || 'watchdog';
+    this.aiPoliceActivity = data.aiPoliceActivity || 'Dispatching Patrols';
+    this.aiPoliceRunningForMayor = Boolean(data.aiPoliceRunningForMayor);
+    this.policeUpgrades = data.policeUpgrades
+      ? { interceptorCruisers: Boolean(data.policeUpgrades.interceptorCruisers), forensicsLab: Boolean(data.policeUpgrades.forensicsLab), dispatchGrid: Boolean(data.policeUpgrades.dispatchGrid) }
+      : { interceptorCruisers: false, forensicsLab: false, dispatchGrid: false };
+    this.journalistName = data.journalistName || 'Sloane';
+    this.journalistMoney = data.journalistMoney ?? (CONFIG.JOURNALIST?.startingFunds ?? 2500);
+    this.journalistTrust = data.journalistTrust ?? (CONFIG.JOURNALIST?.startingTrust ?? 100);
+    this.journalistMoralScore = data.journalistMoralScore ?? 10;
+    this.journalistNetworkTier = data.journalistNetworkTier || 1;
+    this.journalistLeads = Array.isArray(data.journalistLeads) ? data.journalistLeads : [];
+    this.journalistActiveStories = Array.isArray(data.journalistActiveStories) ? data.journalistActiveStories : [];
+    this.journalistReadyStories = Array.isArray(data.journalistReadyStories) ? data.journalistReadyStories : [];
+    this.journalistPublishedStories = Array.isArray(data.journalistPublishedStories) ? data.journalistPublishedStories : [];
+    this.journalistLastEditionDay = data.journalistLastEditionDay ?? -999;
+    this.journalistInfluence = data.journalistInfluence ? { ...this.createDefaultJournalistInfluence(), ...data.journalistInfluence } : this.createDefaultJournalistInfluence();
+    this.aiJournalistAlignment = data.aiJournalistAlignment || (Math.random() < 0.5 ? 'good' : 'corrupt');
+    this.aiJournalistActivity = data.aiJournalistActivity || 'Hunting Street Scoops';
     this.hasPlayedBusinessmanBefore = Boolean(data.hasPlayedBusinessmanBefore);
+    this.hasPlayedPoliceBefore = Boolean(data.hasPlayedPoliceBefore);
+    this.hasPlayedJournalistBefore = Boolean(data.hasPlayedJournalistBefore);
     this.previousPlayerBusinessState = data.previousPlayerBusinessState || null;
     this.businessSubsidy = data.businessSubsidy ?? Math.round(((data.commSubsidy ?? 0) + (data.indSubsidy ?? 0)) / 2);
     this.homeResidence = data.homeResidence || { x: 19, y: 25 };
@@ -6409,8 +9772,10 @@ class CityWorld {
     // Main Street buildings right along Avenue (y = cy - 1):
     // 2x2 City Hall at (cx - 2, cy - 2) -> spans x = cx-2..cx-1 (20..21), y = cy-2..cy-1 (22..23)
     this.placeTool(cx - 2, cy - 2, 'city_hall', true);
+    // 2x2 <City Name> News Broadcast HQ right beside City Hall at (cx, cy - 2) -> spans x = 22..23, y = 22..23
+    this.placeTool(cx, cy - 2, 'news_hq', true);
     this.placeTool(cx - 3, cy - 1, 'zone_comm', true); // Commercial shop
-    this.placeTool(cx + 1, cy - 1, 'zone_comm', true); // Commercial shop
+    this.placeTool(cx - 7, cy - 1, 'zone_comm', true); // Commercial shop (shifted west of Bus Station)
     this.placeTool(cx + 2, cy - 1, 'fire', true);      // 1x1 Fire & Rescue
     this.placeTool(cx + 3, cy - 1, 'hospital', true);  // 1x1 Hospital
     // 2x2 Police Station at (cx - 5, cy - 2) -> spans x = cx-5..cx-4 (17..18), y = cy-2..cy-1 (22..23)
@@ -6431,7 +9796,7 @@ class CityWorld {
     this.placeTool(23, 33, 'stadium', true);
 
     // Upgrade the main street commercial shops to Level 1
-    for (const sx of [cx - 3, cx + 1]) {
+    for (const sx of [cx - 3, cx - 7]) {
       const st = this.getTile(sx, cy - 1);
       if (st && st.building && st.building.category === 'zones') {
         st.building.construction = 0;
@@ -6577,6 +9942,7 @@ class CityWorld {
     this.recalculateAll();
     this.checkTier4Rings();
     this.recalculateTotals();
+    this.ensureJournalistActiveStories();
   }
 }
 

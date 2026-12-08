@@ -3,11 +3,21 @@ window.addEventListener('DOMContentLoaded', () => {
   const canvas = document.getElementById('game-canvas');
   const minimapCanvas = document.getElementById('minimap-canvas');
 
-  // Load comic-style PNG sprites first
+  const setLoadPct = (pct, msg) => {
+    if (typeof window.__setGameLoadProgress === 'function') {
+      window.__setGameLoadProgress(pct, msg);
+    }
+  };
+
+  setLoadPct(15, 'Downloading city & character sprites...');
+
+  // Load comic-style PNG sprites first with live 15% -> 94% progress
   loadGameSprites(() => {
+    setLoadPct(96, 'Building Metrovale city grid...');
     const world = new CityWorld(CONFIG.GRID_SIZE);
     world.loadShowcaseMetropolis();
 
+    setLoadPct(99, 'Initializing simulation...');
     const entities = new EntityManager(world);
     const renderer = new IsoRenderer(canvas, minimapCanvas, world, entities);
     renderer.centerCameraOn(22, 22);
@@ -26,6 +36,14 @@ window.addEventListener('DOMContentLoaded', () => {
     window.streetView = streetView;
 
     ui = new GameUI(world, entities, renderer, streetView);
+    setLoadPct(100, 'Ready!');
+    const loadScreen = document.getElementById('game-loading-overlay');
+    if (loadScreen) {
+      setTimeout(() => {
+        loadScreen.classList.add('fade-out');
+        setTimeout(() => loadScreen.classList.add('hidden'), 380);
+      }, 150);
+    }
 
     // Optional URL params for live preview testing (?autostreet=1&camX=260)
     const params = new URLSearchParams(window.location.search);
@@ -50,7 +68,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
       try {
         if (world.speed > 0) {
-          if (world.playerRole === 'police' && typeof world.stepMovingPatrols === 'function') {
+          if (typeof world.stepMovingPatrols === 'function') {
             world.stepMovingPatrols(dt, world.speed);
           }
           const baseStepInterval = 1.35;
@@ -73,6 +91,12 @@ window.addEventListener('DOMContentLoaded', () => {
               world.pendingOddYearBMTabletPrompt = false;
               simAccumulator = 0;
               ui.handleOddYearBMTabletPrompt();
+              break;
+            }
+            if (world.pendingOddYearPolicePrompt) {
+              world.pendingOddYearPolicePrompt = false;
+              simAccumulator = 0;
+              ui.handleOddYearPolicePrompt();
               break;
             }
             if (world.pendingElectionResult) {
@@ -98,5 +122,8 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     requestAnimationFrame(gameLoop);
+  }, (loaded, total) => {
+    const pct = 15 + Math.round((loaded / Math.max(1, total)) * 79);
+    setLoadPct(pct, `Loading city & character sprites (${loaded}/${total})...`);
   });
 });

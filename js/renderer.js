@@ -301,9 +301,14 @@ class IsoRenderer {
     this.drawTrains(ctx);
     this.drawParticles(ctx);
 
-    // 6.5 Render Police Chief Tactical Overlays (2-Year Suppression Circles, Patrols, Investigations & Pending Cases)
-    if (this.world.playerRole === 'police') {
+    // 6.5 Render Police Tactical Overlays (always for Police Chief, and live on Mayor's Crime Rate overlay!)
+    if (this.world.playerRole === 'police' || this.activeOverlay === 'crime') {
       this.drawPoliceOperationsOverlay(ctx);
+    }
+
+    // 6.6 Render Journalist 3-Hotspot Story Chain Beacons & Clue Trails
+    if (this.world.playerRole === 'journalist') {
+      this.drawJournalistPulseOverlay(ctx);
     }
 
     // 7. Render Hover Tool Preview, Radius Circle, and Drag Placement Preview
@@ -571,6 +576,31 @@ class IsoRenderer {
       }
       if (tile.crime <= 5) return 'rgba(59, 130, 246, 0.14)';
       return `rgba(244, 63, 94, ${Math.min(0.75, tile.crime / 95)})`;
+    }
+
+    // Journalist Per-Beat Map Overlays (1: City Hall Beat, 2: Corporate Beat, 3: Precinct & Street Beat)
+    if (this.world.playerRole === 'journalist') {
+      if (tile.building && tile.building.id === 'news_hq') return 'rgba(34, 211, 238, 0.55)';
+      const activeTopic = this.getActiveJournalistBeatTopic();
+      const match = this.world.findActiveHotspotMatch ? this.world.findActiveHotspotMatch(tile) : null;
+      if (match && match.story && match.story.topic === activeTopic) {
+        if (activeTopic === 'mayor') return 'rgba(250, 204, 21, 0.55)';
+        if (activeTopic === 'businessman') return 'rgba(56, 189, 248, 0.55)';
+        return 'rgba(244, 63, 94, 0.55)';
+      }
+      if (activeTopic === 'mayor') {
+        if (tile.building && tile.building.id === 'city_hall') return 'rgba(250, 204, 21, 0.35)';
+        if (tile.building && tile.building.category === 'zones' && (!tile.powered || !tile.watered)) return 'rgba(251, 146, 60, 0.35)';
+      } else if (activeTopic === 'businessman') {
+        if (tile.building && tile.building.ownedByPlayer) {
+          return tile.building.businessEthics === 'corrupt' ? 'rgba(192, 132, 252, 0.42)' : 'rgba(56, 189, 248, 0.28)';
+        }
+        if ((tile.pollution || 0) >= 35) return 'rgba(163, 230, 53, 0.30)';
+      } else if (activeTopic === 'crime') {
+        if (tile.building && tile.building.id === 'police') return 'rgba(96, 165, 250, 0.38)';
+        if ((tile.crime || 0) >= 30) return `rgba(244, 63, 94, ${Math.min(0.45, tile.crime / 140)})`;
+      }
+      return null;
     }
 
     switch (overlay) {
@@ -1469,6 +1499,36 @@ class IsoRenderer {
         break;
       }
 
+      case 'news_hq': {
+        // 2x2 City News Broadcast HQ with cyan roof & antenna spire
+        this.drawIsoBox(
+          ctx, cx, cy + 8, 94, 47, 40,
+          'rgba(34, 211, 238, 0.85)',
+          'rgba(12, 34, 62, 0.92)',
+          'rgba(14, 74, 110, 0.9)',
+          '#67e8f9',
+          'rgba(186, 230, 253, 0.85)'
+        );
+        this.drawIsoBox(
+          ctx, cx, cy - 32, 40, 20, 22,
+          'rgba(56, 189, 248, 0.92)',
+          'rgba(15, 23, 42, 0.92)',
+          'rgba(30, 58, 138, 0.9)',
+          '#e0f2fe'
+        );
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 54);
+        ctx.lineTo(cx, cy - 72);
+        ctx.stroke();
+        ctx.fillStyle = '#f43f5e';
+        ctx.beginPath();
+        ctx.arc(cx, cy - 73, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
       case 'school': {
         // 2x2 Public School with playground
         this.drawIsoBox(
@@ -1645,6 +1705,124 @@ class IsoRenderer {
         ctx.fill();
         break;
       }
+    }
+  }
+
+  getActiveJournalistBeatTopic() {
+    if (this.activeOverlay === 'beat_businessman') return 'businessman';
+    if (this.activeOverlay === 'beat_crime') return 'crime';
+    return 'mayor';
+  }
+
+  drawJournalistPulseOverlay(ctx) {
+    if (!this.world || this.world.playerRole !== 'journalist') return;
+    if (typeof this.world.ensureJournalistActiveStories === 'function') {
+      this.world.ensureJournalistActiveStories();
+    }
+    const pulse = 0.5 + 0.5 * Math.sin(this.time * 5.2);
+    const tileW = this.tileW;
+    const tileH = this.tileH;
+    const activeTopic = this.getActiveJournalistBeatTopic();
+    const stories = (this.world.journalistActiveStories || []).filter(s => s && s.topic === activeTopic);
+    const readyCount = (this.world.journalistReadyStories || []).length;
+
+    // 1. Highlight News HQ (pulses gold/cyan when stories are ready to publish!)
+    const hq = this.world.findNewsHQ ? this.world.findNewsHQ() : null;
+    if (hq) {
+      const hqIso = this.gridToIso(hq.cx ?? (hq.x + 0.5), hq.cy ?? (hq.y + 0.5));
+      ctx.save();
+      const ringCol = readyCount > 0 ? '#fde047' : '#38bdf8';
+      ctx.strokeStyle = ringCol;
+      ctx.lineWidth = readyCount > 0 ? (2.4 + pulse * 1.6) : 1.8;
+      ctx.beginPath();
+      ctx.ellipse(hqIso.x, hqIso.y, tileW * (0.95 + pulse * 0.2), tileH * (0.95 + pulse * 0.2), 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const hqLabel = readyCount > 0 ? `📰 NEWS HQ (${readyCount} READY!)` : '📰 NEWS HQ';
+      ctx.font = 'bold 10px monospace';
+      const tw = Math.max(88, Math.ceil(ctx.measureText(hqLabel).width) + 12);
+      ctx.fillStyle = readyCount > 0 ? 'rgba(42, 30, 8, 0.94)' : 'rgba(8, 22, 42, 0.92)';
+      ctx.strokeStyle = ringCol;
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(hqIso.x - tw * 0.5, hqIso.y - 46 - pulse * 4, tw, 17);
+      ctx.strokeRect(hqIso.x - tw * 0.5, hqIso.y - 46 - pulse * 4, tw, 17);
+      ctx.fillStyle = readyCount > 0 ? '#fef08a' : '#7dd3fc';
+      ctx.textAlign = 'center';
+      ctx.fillText(hqLabel, hqIso.x, hqIso.y - 34 - pulse * 4);
+      ctx.restore();
+    }
+
+    // 2. Draw ONLY the active Beat's collected-clue nodes & remaining pulsing hotspots (3-5 -> 2-4 -> 1-2)
+    for (const story of stories) {
+      const hotspots = story.currentHotspots || (story.currentHotspot ? [story.currentHotspot] : []);
+      const col = story.color || '#38bdf8';
+      const stageLbl = this.world.getJournalistStageLabel ? this.world.getJournalistStageLabel(story.step || 1) : `CLUE ${story.step || 1}`;
+      const found = story.stepCollectedCount || 0;
+      const needed = story.stepTargetCount || hotspots.length || 1;
+
+      ctx.save();
+      // 2a. Small checked corkboard nodes on already-collected clues for this beat
+      const clues = story.cluesCollected || [];
+      for (const c of clues) {
+        const ci = this.gridToIso(c.x, c.y);
+        ctx.fillStyle = 'rgba(10, 20, 38, 0.88)';
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(ci.x, ci.y - 6, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 8px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`✓`, ci.x, ci.y - 3);
+      }
+
+      // 2b. Pulsing dual rings + laser pin + floating clue badge for every remaining hotspot in this stage
+      for (const hs of hotspots) {
+        if (!hs) continue;
+        const sz = hs.size || 1;
+        const hx = (hs.originX ?? hs.x) + (sz > 1 ? 0.5 : 0);
+        const hy = (hs.originY ?? hs.y) + (sz > 1 ? 0.5 : 0);
+        const hsIso = this.gridToIso(hx, hy);
+
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2.3 + pulse * 1.4;
+        ctx.beginPath();
+        ctx.ellipse(hsIso.x, hsIso.y, tileW * (0.60 + pulse * 0.22), tileH * (0.60 + pulse * 0.22), 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.globalAlpha = 0.22 + pulse * 0.16;
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.ellipse(hsIso.x, hsIso.y, tileW * 0.52, tileH * 0.52, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        const bob = Math.sin(this.time * 4.5 + hx * 0.9 + hy * 0.7) * 4;
+        const topY = hsIso.y - 44 + bob;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(hsIso.x, hsIso.y - 4);
+        ctx.lineTo(hsIso.x, topY + 18);
+        ctx.stroke();
+
+        const itemTag = (hs.itemLabel || 'STORY LEAD').toUpperCase();
+        const label = `${story.icon || '🔍'} ${stageLbl} (${found}/${needed}) • ${itemTag}`;
+        ctx.font = 'bold 9.5px monospace';
+        const tw = Math.max(128, Math.ceil(ctx.measureText(label).width) + 14);
+        ctx.fillStyle = 'rgba(8, 16, 34, 0.94)';
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.6;
+        ctx.fillRect(hsIso.x - tw * 0.5, topY, tw, 18);
+        ctx.strokeRect(hsIso.x - tw * 0.5, topY, tw, 18);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, hsIso.x, topY + 12.5);
+      }
+      ctx.restore();
     }
   }
 
@@ -2398,6 +2576,32 @@ class IsoRenderer {
     mCtx.strokeStyle = '#00f5d4';
     mCtx.lineWidth = 1.5;
     mCtx.strokeRect(vx, vy, 24, 24);
+
+    // Draw Journalist Active Beat Story Hotspot pins on the Region Minimap (ONLY for the active beat map!)
+    if (this.world.playerRole === 'journalist') {
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * 5.2);
+      const activeTopic = this.getActiveJournalistBeatTopic();
+      for (const st of (this.world.journalistActiveStories || [])) {
+        if (!st || st.topic !== activeTopic) continue;
+        const list = st.currentHotspots || (st.currentHotspot ? [st.currentHotspot] : []);
+        for (const hs of list) {
+          if (!hs) continue;
+          const hx = (hs.originX + 0.5) * cellW;
+          const hy = (hs.originY + 0.5) * cellH;
+          mCtx.save();
+          mCtx.strokeStyle = st.color || '#fde047';
+          mCtx.fillStyle = st.color || '#fde047';
+          mCtx.lineWidth = 1.4;
+          mCtx.beginPath();
+          mCtx.arc(hx, hy, 3.8 + pulse * 2.0, 0, Math.PI * 2);
+          mCtx.stroke();
+          mCtx.beginPath();
+          mCtx.arc(hx, hy, 2.2, 0, Math.PI * 2);
+          mCtx.fill();
+          mCtx.restore();
+        }
+      }
+    }
 
     // Draw Mayor's #38bdf8 glowing blue dot on the City Hall region minimap as well
     if (window.streetView && typeof window.streetView.getMayorGridPos === 'function') {

@@ -51,6 +51,7 @@ const SPRITES = {
     'solar_plant': { sx: 4, sy: 4, sw: 1172, sh: 783, targetW: 478, targetH: 320, doorRatio: 0.80, yOffset: 18, spanBlocks: 2 },
     'coal_plant': { sx: 4, sy: 4, sw: 841, sh: 886, targetW: 440, targetH: 462, doorRatio: 0.42, yOffset: 18, spanBlocks: 2 },
     'city_hall': { sx: 156, sy: 25, sw: 1147, sh: 810, baseH: 441, targetW: 480, targetH: 441, doorRatio: 0.50, yOffset: 16, spanBlocks: 2 },
+    'news_hq': { sx: 145, sy: 18, sw: 910, sh: 760, baseH: 390, targetW: 480, targetH: 390, doorRatio: 0.50, yOffset: 18, spanBlocks: 2 },
     'school': { sx: 82, sy: 66, sw: 1303, sh: 612, baseH: 306, targetW: 488, targetH: 306, doorRatio: 0.34, yOffset: 38, spanBlocks: 2 },
     'university': { sx: 145, sy: 166, sw: 1192, sh: 693, baseH: 321, targetW: 480, targetH: 321, doorRatio: 0.50, yOffset: 16, spanBlocks: 2 },
     'railway_station': { sx: 4, sy: 4, sw: 939, sh: 690, targetW: 482, targetH: 354, doorRatio: 0.54, yOffset: 18, spanBlocks: 2 },
@@ -183,7 +184,8 @@ const DAY_BUILDING_BOUNDS = {
   'stadium': { sx: 4, sy: 4, sw: 1354, sh: 734 },
   'park': { sx: 4, sy: 1, sw: 1189, sh: 895 },
   'scrubber': { sx: 4, sy: 4, sw: 877, sh: 1179 },
-  'water_pump': { sx: 4, sy: 0, sw: 1153, sh: 895 }
+  'water_pump': { sx: 4, sy: 0, sw: 1153, sh: 895 },
+  'news_hq': { sx: 145, sy: 18, sw: 910, sh: 760 }
 };
 Object.keys(DAY_BUILDING_BOUNDS).forEach((baseKey) => {
   const base = SPRITES.crops[baseKey];
@@ -198,7 +200,7 @@ Object.keys(DAY_BUILDING_BOUNDS).forEach((baseKey) => {
   };
 });
 
-function loadGameSprites(onComplete) {
+function loadGameSprites(onComplete, onProgress) {
   const manifest = {
     // 4-Layer Parallax Background System (in sprites/backgrounds/)
     'bg_sky': 'sprites/backgrounds/bg_sky.png',
@@ -221,6 +223,12 @@ function loadGameSprites(onComplete) {
     'indoor_bm_home_mid_day': 'sprites/backgrounds/Indoor locations/Business Home Mid_day.png',
     'indoor_bm_home_rich': 'sprites/backgrounds/Indoor locations/Business Home Rich.png',
     'indoor_bm_home_rich_day': 'sprites/backgrounds/Indoor locations/Business Home Rich_Day.png',
+    'indoor_police_hq': 'sprites/backgrounds/Indoor locations/Police HQ.png',
+    'indoor_police_hq_day': 'sprites/backgrounds/Indoor locations/Police HQ_day.png',
+    'indoor_news_hq': 'sprites/backgrounds/Indoor locations/Newsroom HQ.png',
+    'indoor_news_hq_day': 'sprites/backgrounds/Indoor locations/Newsroom HQ_day.png',
+    'news_hq': 'sprites/buildings/news_hq.png',
+    'news_hq_day': 'sprites/buildings/news_hq_day.png',
 
     // Storefront, Zone, Civic, Transit, Power, Eco & Special Project Building Facades (Night + _day)
     'comm_1_bakery': 'sprites/buildings/bakery.png',
@@ -338,6 +346,7 @@ function loadGameSprites(onComplete) {
 
   const checkDone = () => {
     loadedCount++;
+    if (onProgress) onProgress(loadedCount, total);
     if (loadedCount >= total) {
       if (!SPRITES.mayor['R'] || !SPRITES.mayor['R'].naturalWidth) {
         SPRITES.mayor['R'] = SPRITES.mayor['R_fallback'];

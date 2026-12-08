@@ -29,6 +29,24 @@ class GameUI {
       this.streetView.indoorSpawnDir = 'L';
       this.setGameMode('indoor');
     };
+    this.streetView.onEnterPoliceHQ = () => {
+      this.streetView.indoorMayorX = 0.62;
+      this.streetView.indoorSpawnDir = 'L';
+      this.setGameMode('indoor');
+    };
+    this.streetView.onEnterNewsHQ = () => {
+      this.streetView.indoorMayorX = 0.62;
+      this.streetView.indoorSpawnDir = 'L';
+      this.setGameMode('indoor');
+    };
+    this.streetView.onRoleChanged = () => {
+      this.setGameMode('street');
+      this.renderOverlayBar();
+      this.updateHUD();
+    };
+    this.streetView.onOpenPoliceCases = () => {
+      this.openPoliceCaseModal();
+    };
     this.streetView.onVisitStreetTile = (gx, gy) => {
       this.streetView.syncOutsideTile(gx, gy);
       this.setGameMode('street');
@@ -44,6 +62,8 @@ class GameUI {
         this.streetView.syncFromHomeResidence();
       } else if (this.world.playerRole === 'police') {
         this.streetView.syncFromPoliceHQ();
+      } else if (this.world.playerRole === 'journalist') {
+        this.streetView.syncFromNewsHQ();
       } else {
         this.streetView.syncFromCityHall();
       }
@@ -68,8 +88,9 @@ class GameUI {
     const isIndoor = mode === 'indoor';
     const isBM = this.world.playerRole === 'businessman';
     const isPolice = this.world.playerRole === 'police';
+    const isJournalist = this.world.playerRole === 'journalist';
     this.streetView.active = isStreet || isIndoor;
-    this.streetView.indoorLocation = isIndoor ? (isBM ? 'business_home' : 'mayor_office') : null;
+    this.streetView.indoorLocation = isIndoor ? (isBM ? 'business_home' : (isPolice ? 'police_hq' : (isJournalist ? 'news_hq' : 'mayor_office'))) : null;
 
     const streetLayer = document.getElementById('street-hud-layer');
     const mapLayer = document.getElementById('city-map-hud-layer');
@@ -83,15 +104,19 @@ class GameUI {
     const mayorFiscalCard = document.getElementById('mayor-fiscal-card');
     const bmMapCard = document.getElementById('business-map-summary-card');
     const policeMapCard = document.getElementById('police-map-command-card');
+    const jourMapCard = document.getElementById('journalist-map-desk-card');
     const btnExitHall = document.getElementById('btn-exit-city-hall');
     const mayorTopStats = document.getElementById('mayor-top-hud-stats');
     const bmTopStats = document.getElementById('bm-top-hud-stats');
     const policeTopStats = document.getElementById('police-top-hud-stats');
+    const jourTopStats = document.getElementById('journalist-top-hud-stats');
     const mayorTopPower = document.getElementById('mayor-top-hud-power');
     const mayorTopWater = document.getElementById('mayor-top-hud-water');
+    const mayorTopMorale = document.getElementById('mayor-top-hud-morale');
     const mayorRciCard = document.getElementById('mayor-rci-card');
     const hoverPopup = document.getElementById('hover-square-popup');
     if (hoverPopup) hoverPopup.classList.add('hidden');
+    if (typeof this.hideMapJumpPopup === 'function') this.hideMapJumpPopup();
     if (isStreet || isIndoor || !isPolice) {
       this.cancelPoliceBeatDraft(false);
     }
@@ -111,6 +136,23 @@ class GameUI {
             <span><strong>[Click Left Door]</strong> Real Estate Map [E]</span>
             <span><strong>[Click TV]</strong> News Feed</span>
             <span><strong>[Click Tablet]</strong> Run for Mayor & Campaign</span>
+            <span><strong>[Click Right Door]</strong> Exit to Street</span>
+          `;
+        } else if (isPolice) {
+          streetControlsHint.innerHTML = `
+            <span><strong>[A / D]</strong> Walk Precinct HQ</span>
+            <span><strong>[Click Left Map]</strong> Crime Command Map</span>
+            <span><strong>[Click Scanner]</strong> News Feed</span>
+            <span><strong>[Click Desk]</strong> Command &amp; Influence</span>
+            <span><strong>[Click Detective]</strong> 4-Tab Case Files</span>
+            <span><strong>[Click Right Door]</strong> Exit to Street</span>
+          `;
+        } else if (isJournalist) {
+          streetControlsHint.innerHTML = `
+            <span><strong>[A / D]</strong> Walk Newsroom</span>
+            <span><strong>[Click Left Map]</strong> City Pulse Map</span>
+            <span><strong>[Click Monitor]</strong> On-Air Feed</span>
+            <span><strong>[Click Desk / Board]</strong> Publish &amp; Wild Card Terminal</span>
             <span><strong>[Click Right Door]</strong> Exit to Street</span>
           `;
         } else {
@@ -151,6 +193,13 @@ class GameUI {
             <span><strong>[E]</strong> Precinct / Crime Map</span>
             <span><strong>[Q / R]</strong> Turn 90° Corner</span>
           `;
+        } else if (isJournalist) {
+          streetControlsHint.innerHTML = `
+            <span><strong>[A / D]</strong> Walk Street for Scoops</span>
+            <span><strong>[E]</strong> Capture 📸 Scoop / 🎙 Interview AI / Enter News HQ</span>
+            <span><strong>[W / S / Click]</strong> Crosswalk</span>
+            <span><strong>[Q / R]</strong> Turn 90° Corner</span>
+          `;
         } else {
           streetControlsHint.innerHTML = `
             <span><strong>[A / D]</strong> Walk Street</span>
@@ -180,12 +229,15 @@ class GameUI {
         if (mayorTopStats) mayorTopStats.classList.add('hidden');
         if (mayorTopPower) mayorTopPower.classList.add('hidden');
         if (mayorTopWater) mayorTopWater.classList.add('hidden');
+        if (mayorTopMorale) mayorTopMorale.classList.remove('hidden');
         if (mayorRciCard) mayorRciCard.classList.add('hidden');
         if (bmTopStats) bmTopStats.classList.add('hidden');
         if (bmMapCard) bmMapCard.classList.add('hidden');
         if (policeTopStats) policeTopStats.classList.remove('hidden');
         if (policeMapCard) policeMapCard.classList.remove('hidden');
-        if (btnExitHall) btnExitHall.textContent = '🚶 PATROL STREETS (WALK)';
+        if (jourTopStats) jourTopStats.classList.add('hidden');
+        if (jourMapCard) jourMapCard.classList.add('hidden');
+        if (btnExitHall) btnExitHall.textContent = '🚓 PRECINCT HQ';
         this.renderer.activeTool = null;
         const validPolIds = (CONFIG.POLICE_OVERLAYS || []).map(o => o.id);
         if (!validPolIds.includes(this.renderer.activeOverlay)) {
@@ -197,16 +249,50 @@ class GameUI {
         if (mayorTopStats) mayorTopStats.classList.add('hidden');
         if (mayorTopPower) mayorTopPower.classList.add('hidden');
         if (mayorTopWater) mayorTopWater.classList.add('hidden');
+        if (mayorTopMorale) mayorTopMorale.classList.add('hidden');
         if (mayorRciCard) mayorRciCard.classList.add('hidden');
         if (bmTopStats) bmTopStats.classList.remove('hidden');
         if (bmMapCard) bmMapCard.classList.remove('hidden');
         if (policeTopStats) policeTopStats.classList.add('hidden');
         if (policeMapCard) policeMapCard.classList.add('hidden');
+        if (jourTopStats) jourTopStats.classList.add('hidden');
+        if (jourMapCard) jourMapCard.classList.add('hidden');
         if (btnExitHall) btnExitHall.textContent = '🏠 RETURN HOME';
         this.renderer.activeTool = null;
         const validBmIds = (CONFIG.BUSINESS_OVERLAYS || []).map(o => o.id);
         if (!validBmIds.includes(this.renderer.activeOverlay)) {
           this.renderer.activeOverlay = 'none';
+        }
+      } else if (isJournalist) {
+        if (bottomDock) bottomDock.classList.add('hidden');
+        if (mayorFiscalCard) mayorFiscalCard.classList.add('hidden');
+        if (mayorTopStats) mayorTopStats.classList.add('hidden');
+        if (mayorTopPower) mayorTopPower.classList.add('hidden');
+        if (mayorTopWater) mayorTopWater.classList.add('hidden');
+        if (mayorTopMorale) mayorTopMorale.classList.add('hidden');
+        if (mayorRciCard) mayorRciCard.classList.add('hidden');
+        if (bmTopStats) bmTopStats.classList.add('hidden');
+        if (bmMapCard) bmMapCard.classList.add('hidden');
+        if (policeTopStats) policeTopStats.classList.add('hidden');
+        if (policeMapCard) policeMapCard.classList.add('hidden');
+        if (jourTopStats) jourTopStats.classList.remove('hidden');
+        if (jourMapCard) jourMapCard.classList.remove('hidden');
+        if (btnExitHall) btnExitHall.textContent = `📰 ${(this.world.cityName || 'CITY').toUpperCase()} NEWS HQ`;
+        this.renderer.activeTool = null;
+        this.world.ensureJournalistActiveStories();
+        const validJIds = (CONFIG.JOURNALIST_OVERLAYS || []).map(o => o.id);
+        if (!validJIds.includes(this.renderer.activeOverlay)) {
+          this.renderer.activeOverlay = 'beat_mayor';
+        }
+        // Replace default Mayor placeholder text in Sector Telemetry when entering Journalist Press Map
+        const inspBox = document.getElementById('tile-inspector-content');
+        if (inspBox && !this.renderer.selectedTile) {
+          inspBox.innerHTML = `
+            <div class="insp-title">📰 PRESS BEAT TELEMETRY</div>
+            <div class="insp-row"><span>Beat Maps [1–3]:</span> <strong style="color:#fde047;">City Hall • Corporate • Precinct</strong></div>
+            <div class="insp-row"><span>Double-Click Any Spot:</span> <strong>Jump to location</strong></div>
+            <div class="insp-row"><span>Click News HQ:</span> <strong>Publish Ready Stories</strong></div>
+          `;
         }
       } else {
         if (bottomDock) bottomDock.classList.remove('hidden');
@@ -214,11 +300,14 @@ class GameUI {
         if (mayorTopStats) mayorTopStats.classList.remove('hidden');
         if (mayorTopPower) mayorTopPower.classList.remove('hidden');
         if (mayorTopWater) mayorTopWater.classList.remove('hidden');
+        if (mayorTopMorale) mayorTopMorale.classList.remove('hidden');
         if (mayorRciCard) mayorRciCard.classList.remove('hidden');
         if (bmTopStats) bmTopStats.classList.add('hidden');
         if (bmMapCard) bmMapCard.classList.add('hidden');
         if (policeTopStats) policeTopStats.classList.add('hidden');
         if (policeMapCard) policeMapCard.classList.add('hidden');
+        if (jourTopStats) jourTopStats.classList.add('hidden');
+        if (jourMapCard) jourMapCard.classList.add('hidden');
         if (btnExitHall) btnExitHall.textContent = "🏛 MAYOR'S OFFICE";
         this.renderer.activeTool = this.activeTool;
         const validMayorIds = (CONFIG.OVERLAYS || []).map(o => o.id);
@@ -253,13 +342,15 @@ class GameUI {
       });
     }
 
-    // Enter City Hall (Mayor's Office for Mayor / Crime Command Map for Police Chief / Business Home for Business Man)
+    // Enter City Hall (Mayor's Office for Mayor / Police HQ for Police Chief / Business Home for Business Man)
     const btnHall = document.getElementById('btn-street-enter-hall');
     if (btnHall) {
       btnHall.addEventListener('click', () => {
         window.cyberAudio.playUpgrade();
-        if (this.world.playerRole === 'police') {
-          this.setGameMode('map');
+        if (this.world.playerRole === 'police' || this.world.playerRole === 'journalist') {
+          this.streetView.indoorMayorX = 0.62;
+          this.streetView.indoorSpawnDir = 'L';
+          this.setGameMode('indoor');
         } else if (this.world.playerRole === 'mayor') {
           this.streetView.indoorMayorX = 0.62;
           this.streetView.indoorSpawnDir = 'L';
@@ -320,19 +411,14 @@ class GameUI {
       });
     }
 
-    // Exit City Map (for Police Chief: patrol streets from Precinct HQ; for Mayor/Business Man: return indoors)
+    // Exit City Map (for Police Chief: returns to Police HQ at Left Wall Crime Map; for Mayor/Business Man: return indoors)
     const btnExitHall = document.getElementById('btn-exit-city-hall');
     if (btnExitHall) {
       btnExitHall.addEventListener('click', () => {
         window.cyberAudio.playUpgrade();
-        if (this.world.playerRole === 'police') {
-          this.streetView.syncFromPoliceHQ();
-          this.setGameMode('street');
-        } else {
-          this.streetView.indoorMayorX = 0.22;
-          this.streetView.indoorSpawnDir = 'R';
-          this.setGameMode('indoor');
-        }
+        this.streetView.indoorMayorX = 0.22;
+        this.streetView.indoorSpawnDir = 'R';
+        this.setGameMode('indoor');
       });
     }
 
@@ -356,6 +442,34 @@ class GameUI {
       btnCloseMayorComm.addEventListener('click', () => {
         window.cyberAudio.playClick();
         document.getElementById('mayor-community-modal')?.classList.add('hidden');
+        this.updateHUD();
+      });
+    }
+
+    // Police HQ Chief's Command & Influence Terminal close button
+    const btnClosePoliceHQ = document.getElementById('btn-close-police-hq-command');
+    if (btnClosePoliceHQ) {
+      btnClosePoliceHQ.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        document.getElementById('police-hq-command-modal')?.classList.add('hidden');
+        if (this.world.speed === 0) {
+          this.world.speed = 1;
+          this.syncSpeedButtons();
+        }
+        this.updateHUD();
+      });
+    }
+
+    // Journalist Newsroom Command & Wild Card Terminal close button
+    const btnCloseNewsroom = document.getElementById('btn-close-newsroom-command');
+    if (btnCloseNewsroom) {
+      btnCloseNewsroom.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        document.getElementById('newsroom-command-modal')?.classList.add('hidden');
+        if (this.world.speed === 0) {
+          this.world.speed = 1;
+          this.syncSpeedButtons();
+        }
         this.updateHUD();
       });
     }
@@ -403,6 +517,13 @@ class GameUI {
         this.streetView.openPortfolioModal();
       });
     }
+
+    const openJourNewsroom = () => {
+      window.cyberAudio.playClick();
+      this.streetView.openNewsroomCommandModal('main');
+    };
+    document.getElementById('btn-jour-hud-newsroom')?.addEventListener('click', openJourNewsroom);
+    document.getElementById('btn-jour-map-open-newsroom')?.addEventListener('click', openJourNewsroom);
 
 
 
@@ -461,8 +582,10 @@ class GameUI {
     if (btnWrench) {
       btnWrench.addEventListener('click', () => {
         window.cyberAudio.playClick();
-        if (this.world.playerRole === 'police') {
-          this.setGameMode('map');
+        if (this.world.playerRole === 'police' || this.world.playerRole === 'journalist') {
+          this.streetView.indoorMayorX = 0.62;
+          this.streetView.indoorSpawnDir = 'L';
+          this.setGameMode('indoor');
         } else if (this.world.playerRole === 'mayor') {
           this.streetView.indoorMayorX = 0.62;
           this.streetView.indoorSpawnDir = 'L';
@@ -514,6 +637,10 @@ class GameUI {
     const btnStartBmNew = document.getElementById('btn-start-bm-new');
     const btnStartPoliceShowcase = document.getElementById('btn-start-police-showcase');
     const btnStartPoliceNew = document.getElementById('btn-start-police-new');
+    const btnStartJournalistShowcase = document.getElementById('btn-start-journalist-showcase');
+    const btnStartJournalistNew = document.getElementById('btn-start-journalist-new');
+    const inputJournalistName = document.getElementById('input-journalist-name');
+    const startJournalistTitle = document.getElementById('start-journalist-title');
     const btnOpenLoad = document.getElementById('btn-open-load');
     const btnSoundToggle = document.getElementById('btn-sound-toggle');
     const btnScenarios = document.getElementById('btn-scenarios');
@@ -557,6 +684,13 @@ class GameUI {
       this.world.aiBusinessmanStance = 'neutral';
       this.world.aiBusinessmanActivity = 'Scouting Properties';
       this.world.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 30000;
+      const selMayPol = document.getElementById('select-mayor-ai-police');
+      const selMayJour = document.getElementById('select-mayor-ai-journalist');
+      this.world.aiPoliceAlignment = resolveAlignment(selMayPol ? selMayPol.value : 'random');
+      this.world.aiPoliceStance = 'watchdog';
+      this.world.aiPoliceActivity = 'Dispatching Patrols';
+      this.world.aiJournalistAlignment = resolveAlignment(selMayJour ? selMayJour.value : 'random');
+      this.world.aiJournalistActivity = 'Hunting Street Scoops';
       this.world.hasPlayedBusinessmanBefore = false;
       this.world.previousPlayerBusinessState = null;
     };
@@ -566,6 +700,13 @@ class GameUI {
       this.world.businessmanName = rawBm || 'Vance';
       this.world.aiMayorAlignment = resolveAlignment(selectAiMayor ? selectAiMayor.value : 'random');
       this.world.mayorName = (inputMayorName && inputMayorName.value.trim()) ? inputMayorName.value.trim() : 'Charles';
+      const selBmPol = document.getElementById('select-bm-ai-police');
+      const selBmJour = document.getElementById('select-bm-ai-journalist');
+      this.world.aiPoliceAlignment = resolveAlignment(selBmPol ? selBmPol.value : 'random');
+      this.world.aiPoliceStance = 'watchdog';
+      this.world.aiPoliceActivity = 'Dispatching Patrols';
+      this.world.aiJournalistAlignment = resolveAlignment(selBmJour ? selBmJour.value : 'random');
+      this.world.aiJournalistActivity = 'Hunting Street Scoops';
       this.world.hasPlayedBusinessmanBefore = true;
       this.world.previousPlayerBusinessState = null;
     };
@@ -586,6 +727,9 @@ class GameUI {
       this.world.aiBusinessmanStance = 'neutral';
       this.world.aiBusinessmanActivity = 'Scouting Properties';
       this.world.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 30000;
+      const selPolJour = document.getElementById('select-police-ai-journalist');
+      this.world.aiJournalistAlignment = resolveAlignment(selPolJour ? selPolJour.value : 'random');
+      this.world.aiJournalistActivity = 'Hunting Street Scoops';
     };
 
     if (inputMayorName) {
@@ -595,6 +739,31 @@ class GameUI {
     if (inputPoliceName) {
       inputPoliceName.addEventListener('input', applyPoliceName);
       inputPoliceName.addEventListener('change', applyPoliceName);
+    }
+    const applyJournalistName = () => {
+      const val = (inputJournalistName ? inputJournalistName.value.trim() : '') || 'Sloane';
+      this.world.journalistName = val;
+      if (startJournalistTitle) startJournalistTitle.textContent = `REPORTER ${val.toUpperCase()}`;
+    };
+    const applyJournalistSetup = () => {
+      applyJournalistName();
+      this.world.mayorName = (inputMayorName && inputMayorName.value.trim()) ? inputMayorName.value.trim() : 'Charles';
+      this.world.businessmanName = (inputAiBmName && inputAiBmName.value.trim()) ? inputAiBmName.value.trim() : 'Vance';
+      const selJMay = document.getElementById('select-jour-ai-mayor');
+      const selJBm = document.getElementById('select-jour-ai-bm');
+      const selJPol = document.getElementById('select-jour-ai-police');
+      this.world.aiMayorAlignment = resolveAlignment(selJMay ? selJMay.value : 'random');
+      this.world.aiBusinessmanAlignment = resolveAlignment(selJBm ? selJBm.value : 'random');
+      this.world.aiBusinessmanStance = 'neutral';
+      this.world.aiBusinessmanActivity = 'Scouting Properties';
+      this.world.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 30000;
+      this.world.aiPoliceAlignment = resolveAlignment(selJPol ? selJPol.value : 'random');
+      this.world.aiPoliceStance = 'watchdog';
+      this.world.aiPoliceActivity = 'Dispatching Patrols';
+    };
+    if (inputJournalistName) {
+      inputJournalistName.addEventListener('input', applyJournalistName);
+      inputJournalistName.addEventListener('change', applyJournalistName);
     }
 
     const updateSoundBtnText = () => {
@@ -617,13 +786,16 @@ class GameUI {
         applyMayorStartSetup();
         this.world.playerRole = 'mayor';
         this.world.resetCampaignState();
+        this.world.speed = 1;
         window.cyberAudio.playUpgrade();
         window.cyberAudio.startAmbient();
         this.world.loadShowcaseMetropolis();
         this.entities.reset();
         this.streetView.syncFromCityHall();
         this.setGameMode('street');
+        this.syncSpeedButtons();
         startModal.classList.add('hidden');
+        this.updateHUD();
       });
     }
 
@@ -632,6 +804,7 @@ class GameUI {
       applyMayorStartSetup();
       this.world.playerRole = 'mayor';
       this.world.resetCampaignState();
+      this.world.speed = 1;
       window.cyberAudio.playClick();
       window.cyberAudio.startAmbient();
       this.world.initGrid();
@@ -646,32 +819,40 @@ class GameUI {
       this.world.month = 1;
       this.world.day = 1;
       this.world.rings = [];
+      this.world.stepAIBusinessman();
+      this.world.stepAIPoliceChief();
+      this.world.stepAIJournalist();
       this.world.recalculateAll();
       this.entities.reset();
       this.renderer.centerCameraOn(22, 24);
       this.streetView.syncFromCityHall();
       this.setGameMode('map');
+      this.syncSpeedButtons();
       startModal.classList.add('hidden');
       this.world.addAlert(`Welcome Mayor ${this.world.mayorName}! Starting cash: $5,000. Click "MAYOR'S OFFICE" anytime to visit your office or walk the streets!`, 'info');
       this.updateHUD();
     });
 
     // Launch Thriving Showcase Metropolis in 2D Map Mode as Mayor
-    btnStartShowcase.addEventListener('click', () => {
-      applyMayorStartSetup();
-      this.world.playerRole = 'mayor';
-      this.world.resetCampaignState();
-      window.cyberAudio.playUpgrade();
-      window.cyberAudio.startAmbient();
-      this.world.loadShowcaseMetropolis();
-      this.entities.reset();
-      this.renderer.centerCameraOn(22, 22);
-      this.streetView.syncFromCityHall();
-      this.setGameMode('map');
-      startModal.classList.add('hidden');
-      this.world.addAlert('METROPOLIS LOADED: Click "🏛 MAYOR\'S OFFICE" in the top bar to visit your office or walk the streets!', 'combo');
-      this.updateHUD();
-    });
+    if (btnStartShowcase) {
+      btnStartShowcase.addEventListener('click', () => {
+        applyMayorStartSetup();
+        this.world.playerRole = 'mayor';
+        this.world.resetCampaignState();
+        this.world.speed = 1;
+        window.cyberAudio.playUpgrade();
+        window.cyberAudio.startAmbient();
+        this.world.loadShowcaseMetropolis();
+        this.entities.reset();
+        this.renderer.centerCameraOn(22, 22);
+        this.streetView.syncFromCityHall();
+        this.setGameMode('map');
+        this.syncSpeedButtons();
+        startModal.classList.add('hidden');
+        this.world.addAlert('METROPOLIS LOADED: Click "🏛 MAYOR\'S OFFICE" in the top bar to visit your office or walk the streets!', 'combo');
+        this.updateHUD();
+      });
+    }
 
     // Start as Business Man (Vance) in Showcase Metropolis (Starts at Home Residence with $20,000)
     if (btnStartBmShowcase) {
@@ -680,11 +861,13 @@ class GameUI {
         this.world.loadShowcaseMetropolis();
         applyBusinessmanSetup();
         this.world.playerRole = 'businessman';
+        this.world.speed = 1;
         this.world.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 20000;
         this.world.recalculateAll();
         this.entities.reset();
         this.streetView.syncFromHomeResidence();
         this.setGameMode('street');
+        this.syncSpeedButtons();
         window.cyberAudio.playUpgrade();
         window.cyberAudio.startAmbient();
         startModal.classList.add('hidden');
@@ -705,27 +888,102 @@ class GameUI {
         this.world.placeStarterCityHall();
         applyBusinessmanSetup();
         this.world.playerRole = 'businessman';
+        this.world.speed = 1;
         this.world.money = 12000;
         this.world.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 20000;
         this.world.taxRate = CONFIG.DEFAULT_TAX_RATE;
-      this.world.corpTaxRate = CONFIG.DEFAULT_CORP_TAX_RATE ?? 5;
-      this.world.businessSubsidy = 0;
+        this.world.corpTaxRate = CONFIG.DEFAULT_CORP_TAX_RATE ?? 5;
+        this.world.businessSubsidy = 0;
         this.world.cityName = 'METROVALE';
         this.world.year = 2088;
         this.world.month = 1;
         this.world.day = 1;
         this.world.rings = [];
         this.world.stepAIMayor();
+        this.world.stepAIPoliceChief();
+        this.world.stepAIJournalist();
         this.world.recalculateAll();
         this.entities.reset();
         this.streetView.syncFromHomeResidence();
         this.setGameMode('street');
+        this.syncSpeedButtons();
         window.cyberAudio.playUpgrade();
         window.cyberAudio.startAmbient();
         startModal.classList.add('hidden');
         this.world.addAlert(
-          `Executive ${this.world.businessmanName} deployed! AI Mayor ${this.world.mayorName} (${this.world.aiMayorAlignment.toUpperCase()}) is actively building the city.`,
+          `Executive ${this.world.businessmanName} deployed! AI Mayor ${this.world.mayorName}, AI Chief ${this.world.policeChiefName} & AI Reporter ${this.world.journalistName} are all active in ${this.world.cityName}.`,
           'info'
+        );
+        this.updateHUD();
+      });
+    }
+
+    // Start as Wild Card Journalist in Showcase Metropolis
+    if (btnStartJournalistShowcase) {
+      btnStartJournalistShowcase.addEventListener('click', () => {
+        this.world.resetCampaignState();
+        this.world.loadShowcaseMetropolis();
+        applyJournalistSetup();
+        this.world.playerRole = 'journalist';
+        this.world.hasPlayedJournalistBefore = true;
+        this.world.speed = 1;
+        this.world.resetJournalistState();
+        this.world.recalculateAll();
+        this.entities.reset();
+        const hq = this.world.findNewsHQ();
+        if (hq) this.renderer.centerCameraOn(hq.cx, hq.cy);
+        this.streetView.syncFromNewsHQ();
+        this.setGameMode('street');
+        this.syncSpeedButtons();
+        window.cyberAudio.playUpgrade();
+        window.cyberAudio.startAmbient();
+        startModal.classList.add('hidden');
+        this.world.addAlert(
+          `📰 Reporter ${this.world.journalistName} on the beat outside ${this.world.cityName} News! AI Mayor, AI Business Man & AI Police Chief are all active across the city.`,
+          'combo'
+        );
+        this.updateHUD();
+      });
+    }
+
+    // Start as Wild Card Journalist in New Developing City (All 3 AI Roles Active!)
+    if (btnStartJournalistNew) {
+      btnStartJournalistNew.addEventListener('click', () => {
+        this.world.resetCampaignState();
+        this.world.initGrid();
+        this.world.generateTerrain();
+        this.world.placeStarterCityHall();
+        applyJournalistSetup();
+        this.world.playerRole = 'journalist';
+        this.world.hasPlayedJournalistBefore = true;
+        this.world.speed = 1;
+        this.world.money = 12000;
+        this.world.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 30000;
+        this.world.taxRate = CONFIG.DEFAULT_TAX_RATE;
+        this.world.corpTaxRate = CONFIG.DEFAULT_CORP_TAX_RATE ?? 5;
+        this.world.businessSubsidy = 0;
+        this.world.cityName = 'METROVALE';
+        this.world.year = 2088;
+        this.world.month = 1;
+        this.world.day = 1;
+        this.world.rings = [];
+        this.world.resetJournalistState();
+        this.world.stepAIMayor();
+        this.world.stepAIBusinessman();
+        this.world.stepAIPoliceChief();
+        this.world.recalculateAll();
+        this.entities.reset();
+        const hq = this.world.findNewsHQ();
+        if (hq) this.renderer.centerCameraOn(hq.cx, hq.cy);
+        this.streetView.syncFromNewsHQ();
+        this.setGameMode('street');
+        this.syncSpeedButtons();
+        window.cyberAudio.playUpgrade();
+        window.cyberAudio.startAmbient();
+        startModal.classList.add('hidden');
+        this.world.addAlert(
+          `📰 Reporter ${this.world.journalistName} deployed to ${this.world.cityName} News! AI Mayor, AI Business Man & AI Police Chief are all actively playing the city.`,
+          'combo'
         );
         this.updateHUD();
       });
@@ -738,6 +996,8 @@ class GameUI {
         this.world.loadShowcaseMetropolis();
         applyPoliceSetup();
         this.world.playerRole = 'police';
+        this.world.hasPlayedPoliceBefore = true;
+        this.world.speed = 1;
         this.world.resetPoliceChiefState();
         this.world.recalculateAll();
         this.entities.reset();
@@ -745,6 +1005,7 @@ class GameUI {
         if (hq) this.renderer.centerCameraOn(hq.cx, hq.cy);
         this.streetView.syncFromPoliceHQ();
         this.setGameMode('street');
+        this.syncSpeedButtons();
         window.cyberAudio.playUpgrade();
         window.cyberAudio.startAmbient();
         startModal.classList.add('hidden');
@@ -765,6 +1026,8 @@ class GameUI {
         this.world.placeStarterCityHall();
         applyPoliceSetup();
         this.world.playerRole = 'police';
+        this.world.hasPlayedPoliceBefore = true;
+        this.world.speed = 1;
         this.world.money = 12000;
         this.world.businessMoney = CONFIG.BUSINESS_STARTING_CASH || 30000;
         this.world.taxRate = CONFIG.DEFAULT_TAX_RATE;
@@ -778,17 +1041,19 @@ class GameUI {
         this.world.resetPoliceChiefState();
         this.world.stepAIMayor();
         this.world.stepAIBusinessman();
+        this.world.stepAIJournalist();
         this.world.recalculateAll();
         this.entities.reset();
         const hq = this.world.findPoliceChiefHQ();
         if (hq) this.renderer.centerCameraOn(hq.cx, hq.cy);
         this.streetView.syncFromPoliceHQ();
         this.setGameMode('street');
+        this.syncSpeedButtons();
         window.cyberAudio.playUpgrade();
         window.cyberAudio.startAmbient();
         startModal.classList.add('hidden');
         this.world.addAlert(
-          `Chief ${this.world.policeChiefName} stationed at Precinct HQ! Both AI Mayor ${this.world.mayorName} (${this.world.aiMayorAlignment.toUpperCase()}) & AI Business Man ${this.world.businessmanName} (${this.world.aiBusinessmanAlignment.toUpperCase()}) are actively playing!`,
+          `Chief ${this.world.policeChiefName} stationed at Precinct HQ! Both AI Mayor ${this.world.mayorName} (${(this.world.aiMayorAlignment === 'corrupt' ? 'CORRUPT' : 'MORAL')}) & AI Business Man ${this.world.businessmanName} (${this.world.aiBusinessmanAlignment.toUpperCase()}) are actively playing!`,
           'info'
         );
         this.updateHUD();
@@ -1279,6 +1544,9 @@ class GameUI {
   }
 
   getActiveOverlayList() {
+    if (this.world.playerRole === 'journalist' && CONFIG.JOURNALIST_OVERLAYS) {
+      return CONFIG.JOURNALIST_OVERLAYS;
+    }
     if (this.world.playerRole === 'police' && CONFIG.POLICE_OVERLAYS) {
       return CONFIG.POLICE_OVERLAYS;
     }
@@ -1363,6 +1631,11 @@ class GameUI {
         this.renderer.selectedTile = { x: g.x, y: g.y };
         this.updateInspector(tile);
 
+        if (this.mapSingleClickTimer) {
+          clearTimeout(this.mapSingleClickTimer);
+          this.mapSingleClickTimer = null;
+        }
+
         // Police Chief on the 2D Crime Command Map:
         if (this.world.playerRole === 'police') {
           // 1. If in Station-to-Station Patrol Beat Plotter mode, handle station & road waypoint clicks!
@@ -1375,8 +1648,11 @@ class GameUI {
             c => c.status === 'awaiting_chief' && Math.hypot(c.x - g.x, c.y - g.y) <= 1.8
           );
           if (hitCase) {
-            window.cyberAudio.playUpgrade();
-            this.openPoliceCaseModal(hitCase.id);
+            this.mapSingleClickTimer = setTimeout(() => {
+              this.mapSingleClickTimer = null;
+              window.cyberAudio.playUpgrade();
+              this.openPoliceCaseModal(hitCase.id);
+            }, 220);
             return;
           }
           // 3. Quick-assign Detective mode
@@ -1392,26 +1668,48 @@ class GameUI {
             this.updateInspector(tile);
             return;
           }
-          // 4. Clicking any Police Station in Inspect mode offers quick Dispatch (or Plot Beat)
-          window.cyberAudio.playClick();
-          this.openPoliceDispatchModal(tile);
+          // 4. Clicking any sector in Inspect mode offers quick Dispatch (delayed slightly so double-click can fast-travel!)
+          this.mapSingleClickTimer = setTimeout(() => {
+            this.mapSingleClickTimer = null;
+            window.cyberAudio.playClick();
+            this.openPoliceDispatchModal(tile);
+          }, 220);
           return;
         }
 
-        // Business Man on the 2D Real Estate Map: single-clicking any Commercial or Industrial property pops up the Buy/Manage Menu immediately!
+        // Journalist on the 2D Press Pulse Map:
+        if (this.world.playerRole === 'journalist') {
+          window.cyberAudio.playClick();
+          const b = tile.building;
+          if (b && b.id === 'news_hq') {
+            this.mapSingleClickTimer = setTimeout(() => {
+              this.mapSingleClickTimer = null;
+              this.streetView.openNewsroomCommandModal('main');
+            }, 220);
+          }
+          return;
+        }
+
+        // Business Man on the 2D Real Estate Map: single-clicking any Commercial or Industrial property pops up the Buy/Manage Menu!
         if (this.world.playerRole === 'businessman') {
           window.cyberAudio.playClick();
           const b = tile.building;
           if (b && b.category === 'zones' && (b.zoneType === 'comm' || b.zoneType === 'ind')) {
-            this.streetView.openBusinessPropertyPopup({
-              tile,
-              building: b,
-              gridX: g.x,
-              gridY: g.y,
-              slotIndex: g.x + g.y
-            });
+            this.mapSingleClickTimer = setTimeout(() => {
+              this.mapSingleClickTimer = null;
+              this.streetView.openBusinessPropertyPopup({
+                tile,
+                building: b,
+                gridX: g.x,
+                gridY: g.y,
+                slotIndex: g.x + g.y
+              });
+            }, 220);
           } else if (b && b.isHomeResidence) {
-            this.streetView.openPortfolioModal();
+            this.mapSingleClickTimer = setTimeout(() => {
+              this.mapSingleClickTimer = null;
+              this.streetView.openPortfolioModal();
+            }, 220);
           }
           return;
         }
@@ -1425,6 +1723,47 @@ class GameUI {
           this.applyToolAt(g.x, g.y);
         }
       }
+    });
+
+    // Double-Click Anywhere on the 2D City Map (ALL 4 Play Modes) -> "Jump to location" fast-travel popup!
+    canvas.addEventListener('dblclick', (e) => {
+      if (this.mode !== 'map') return;
+      if (this.world.playerRole === 'police' && (this.policeClickMode === 'patrol' || this.renderer.policePlotMode)) return;
+      if (this.mapSingleClickTimer) {
+        clearTimeout(this.mapSingleClickTimer);
+        this.mapSingleClickTimer = null;
+      }
+      const g = (this.renderer.pickTileAtScreen)
+        ? this.renderer.pickTileAtScreen(e.clientX, e.clientY)
+        : this.renderer.screenToGrid(e.clientX, e.clientY);
+      const tile = this.world.getTile(g.x, g.y);
+      if (!tile) return;
+      this.renderer.selectedTile = { x: g.x, y: g.y };
+      this.updateInspector(tile);
+      this.showMapJumpPopup(g.x, g.y, e.clientX, e.clientY);
+    });
+
+    // Confirm click on "Jump to location" fast-travel popup
+    document.getElementById('btn-map-jump-confirm')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const target = this.pendingJumpTarget;
+      this.hideMapJumpPopup();
+      if (!target) return;
+      window.cyberAudio.playUpgrade();
+      this.streetView.syncOutsideTile(target.x, target.y);
+      this.setGameMode('street');
+    });
+
+    // Clicking anywhere else hides the "Jump to location" popup while letting the click pass through normally!
+    document.addEventListener('mousedown', (e) => {
+      const popup = document.getElementById('map-jump-popup');
+      if (!popup || popup.classList.contains('hidden')) return;
+      if (e.target && e.target.closest('#map-jump-popup')) return;
+      this.hideMapJumpPopup();
+    }, true);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') this.hideMapJumpPopup();
     });
 
     window.addEventListener('mousemove', (e) => {
@@ -1526,6 +1865,7 @@ class GameUI {
     canvas.addEventListener('wheel', (e) => {
       if (this.mode !== 'map') return;
       e.preventDefault();
+      this.hideMapJumpPopup();
       const factor = e.deltaY < 0 ? 1.12 : 0.89;
       this.renderer.zoom = Math.max(0.45, Math.min(2.2, this.renderer.zoom * factor));
     }, { passive: false });
@@ -1629,7 +1969,27 @@ class GameUI {
       wEl.style.color = wCov < 70 ? '#f87171' : '#38bdf8';
     }
 
-    document.getElementById('hud-morale').textContent = `${this.world.stats.avgMorale}%`;
+    const moraleWrap = document.getElementById('mayor-top-hud-morale');
+    const moraleLbl = document.getElementById('hud-morale-label');
+    const moraleVal = document.getElementById('hud-morale');
+    if (this.world.playerRole === 'police') {
+      if (moraleWrap) moraleWrap.classList.remove('hidden');
+      const crimePct = this.world.stats?.avgCrime ?? 0;
+      if (moraleLbl) moraleLbl.textContent = 'CITY CRIME';
+      if (moraleVal) {
+        moraleVal.textContent = `${crimePct}%`;
+        moraleVal.style.color = crimePct <= 15 ? '#4ade80' : (crimePct <= 35 ? '#fbbf24' : '#f43f5e');
+      }
+    } else if (this.world.playerRole === 'businessman' || this.world.playerRole === 'journalist') {
+      if (moraleWrap) moraleWrap.classList.add('hidden');
+    } else {
+      if (moraleWrap) moraleWrap.classList.remove('hidden');
+      if (moraleLbl) moraleLbl.textContent = 'MORALE';
+      if (moraleVal) {
+        moraleVal.textContent = `${this.world.stats.avgMorale}%`;
+        moraleVal.style.color = '#e879f9';
+      }
+    }
 
     this.updateDemandBar('rci-res', this.world.demand.res);
     this.updateDemandBar('rci-comm', this.world.demand.comm);
@@ -1706,7 +2066,7 @@ class GameUI {
       bmOwnedEl.textContent = `${bs.ownedCount} (${bs.commOwned || 0} Comm / ${bs.indOwned || 0} Ind)`;
     }
     if (bmMayorEl) {
-      bmMayorEl.textContent = `${this.world.mayorName} (${this.world.aiMayorAlignment.toUpperCase()})`;
+      bmMayorEl.textContent = `${this.world.mayorName} (${(this.world.aiMayorAlignment === 'corrupt' ? 'CORRUPT' : 'MORAL')})`;
       bmMayorEl.style.color = this.world.aiMayorAlignment === 'corrupt' ? '#c084fc' : '#4ade80';
     }
     if (bmBizSubEl) bmBizSubEl.textContent = `${this.world.businessSubsidy || 0}%`;
@@ -1749,6 +2109,8 @@ class GameUI {
 
     if (this.world.playerRole === 'police') {
       this.updatePoliceHUD();
+    } else if (this.world.playerRole === 'journalist') {
+      this.updateJournalistHUD();
     }
 
     this.drawMiniGraph();
@@ -1789,13 +2151,143 @@ class GameUI {
     bar.style.height = `${pct}%`;
   }
 
+  showMapJumpPopup(gx, gy, clientX, clientY) {
+    const popup = document.getElementById('map-jump-popup');
+    if (!popup) return;
+    this.pendingJumpTarget = { x: gx, y: gy };
+    popup.classList.remove('hidden');
+    const pw = popup.offsetWidth || 155;
+    const ph = popup.offsetHeight || 38;
+    const left = Math.max(10, Math.min(window.innerWidth - pw - 10, clientX + 12));
+    const top = Math.max(10, Math.min(window.innerHeight - ph - 10, clientY - ph * 0.5));
+    popup.style.left = `${Math.round(left)}px`;
+    popup.style.top = `${Math.round(top)}px`;
+    window.cyberAudio.playClick();
+  }
+
+  hideMapJumpPopup() {
+    const popup = document.getElementById('map-jump-popup');
+    if (popup) popup.classList.add('hidden');
+    this.pendingJumpTarget = null;
+  }
+
+  updateJournalistHUD() {
+    if (this.world.playerRole !== 'journalist') return;
+    if (typeof this.world.ensureJournalistActiveStories === 'function') {
+      this.world.ensureJournalistActiveStories();
+    }
+    const cfg = CONFIG.JOURNALIST || {};
+    const net = this.world.getJournalistNetworkDef();
+    const trust = this.world.journalistTrust || 0;
+    const cash = this.world.journalistMoney || 0;
+    const readyStories = this.world.journalistReadyStories || [];
+    const readyCount = readyStories.length;
+
+    const mogulTrustReq = cfg.mogulTrust ?? 30000;
+    const mogulCashReq = cfg.mogulCash ?? 1500000;
+    const mogulPct = Math.min(100, Math.max(
+      Math.round((trust / mogulTrustReq) * 100),
+      Math.round((cash / mogulCashReq) * 100)
+    ));
+    const isMogul = this.world.isMediaMogulUnlocked();
+
+    const setTxt = (id, txt, col) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = txt;
+      if (col) el.style.color = col;
+    };
+
+    setTxt('jour-hud-name', (this.world.journalistName || 'Sloane').toUpperCase());
+    setTxt('jour-hud-trust', `★ ${trust.toLocaleString()}`);
+    setTxt('jour-hud-cash', `$${cash.toLocaleString()}`);
+    setTxt('jour-hud-network', `T${net.tier} (${net.trustMult.toFixed(1)}×)`);
+    setTxt('jour-hud-ready', `${readyCount} READY`, readyCount > 0 ? '#fde047' : '#94a3b8');
+
+    const hudNewsBtn = document.getElementById('btn-jour-hud-newsroom');
+    if (hudNewsBtn) {
+      hudNewsBtn.textContent = `📰 NEWSROOM (${readyCount})`;
+      hudNewsBtn.className = `cyber-btn small ${readyCount > 0 ? 'accent' : 'primary'}`;
+    }
+
+    setTxt('jour-map-tier-label', `TIER ${net.tier}`);
+    setTxt('jour-map-trust', `★ ${trust.toLocaleString()}`);
+    setTxt('jour-map-cash', `$${cash.toLocaleString()}`);
+    setTxt('jour-map-mogul', isMogul ? '👑 UNLOCKED' : `${mogulPct}%`, isMogul ? '#4ade80' : '#fde047');
+
+    // Qualitative direction-of-travel momentum ONLY (never reveals exact % or cap!)
+    const mTrend = this.world.getJournalistImpactTrend('mayor');
+    const bTrend = this.world.getJournalistImpactTrend('businessman');
+    const cTrend = this.world.getJournalistImpactTrend('crime');
+    setTxt('jour-trend-mayor', mTrend.label, mTrend.color);
+    setTxt('jour-trend-biz', bTrend.label, bTrend.color);
+    setTxt('jour-trend-crime', cTrend.label, cTrend.color);
+
+    const mapNewsBtn = document.getElementById('btn-jour-map-open-newsroom');
+    if (mapNewsBtn) {
+      mapNewsBtn.textContent = `📰 NEWSROOM PUBLISHING DESK (${readyCount} READY)`;
+    }
+  }
+
   updateInspector(tile) {
     const box = document.getElementById('tile-inspector-content');
     if (!tile) return;
 
     const isBM = this.world.playerRole === 'businessman';
     const isPolice = this.world.playerRole === 'police';
+    const isJournalist = this.world.playerRole === 'journalist';
     const sqCoord = this.world.formatSquare(tile.x, tile.y);
+
+    // ==================== JOURNALIST PRESS BEAT & HOTSPOT TELEMETRY ====================
+    if (isJournalist) {
+      const b = tile.building;
+      const isRoad = this.world.isRoadSurface(tile);
+      let title = `SECTOR ${sqCoord} // ${tile.terrain.toUpperCase()}`;
+      if (b) {
+        title = `${this.world.getBuildingDisplayLabel(tile)} ${sqCoord}`;
+      }
+
+      const match = this.world.findActiveHotspotMatch ? this.world.findActiveHotspotMatch(tile) : null;
+      let html = `<div class="insp-row"><span>Map Square:</span> <strong style="color:#00f5d4">${sqCoord}</strong></div>`;
+
+      if (match && match.story && match.hotspot) {
+        const st = match.story;
+        const hs = match.hotspot;
+        const stageLbl = this.world.getJournalistStageLabel ? this.world.getJournalistStageLabel(st.step || 1) : `CLUE ${st.step || 1}`;
+        const found = st.stepCollectedCount || 0;
+        const needed = st.stepTargetCount || (st.currentHotspots?.length || 1);
+        html += `
+          <div style="margin:6px 0;padding:7px 8px;background:rgba(15,28,54,0.94);border:1.5px solid ${st.color || '#fde047'};border-radius:6px;">
+            <div style="font-size:11px;font-weight:800;color:${st.color || '#fde047'};">${st.icon} ${stageLbl} (${found}/${needed} FOUND) • ${(hs.itemLabel || 'LEAD').toUpperCase()}</div>
+            <div style="font-size:10.5px;font-weight:700;color:#fff;margin-top:2px;">${st.title} (${st.beatLabel})</div>
+            <div style="font-size:9.5px;color:#cbd5e1;margin-top:3px;line-height:1.35;">${hs.cluePrompt}</div>
+            <div style="font-size:9px;color:#7dd3fc;margin-top:4px;">Double-click to jump here &amp; press <strong>[E]</strong> to log this clue. Rewards unlock when you publish the finished story!</div>
+          </div>
+        `;
+      }
+
+      html += `
+        <div class="insp-row"><span>Local Crime:</span> <strong style="color:${tile.crime >= 40 ? '#f43f5e' : '#38bdf8'};">${tile.crime}%</strong></div>
+        <div class="insp-row"><span>Air Pollution:</span> <strong>${tile.pollution}%</strong></div>
+        <div class="insp-row"><span>Citizen Morale:</span> <strong>${tile.morale}%</strong></div>
+      `;
+
+      if (b && b.id === 'news_hq') {
+        const readyCount = (this.world.journalistReadyStories || []).length;
+        html += `
+          <button id="btn-insp-jour-newsroom" class="cyber-btn small accent" style="width:100%;margin-top:7px;">📰 OPEN NEWSROOM (${readyCount} READY)</button>
+        `;
+      }
+
+      html += `<div style="font-size:9.5px;color:#7dd3fc;margin-top:6px;">Tip: <strong>Double-click</strong> any spot on the map to Jump to location.</div>`;
+
+      box.innerHTML = `<div class="insp-title">${title}</div>${html}`;
+      document.getElementById('btn-insp-jour-newsroom')?.addEventListener('click', () => {
+        window.cyberAudio.playClick();
+        this.streetView.openNewsroomCommandModal('main');
+      });
+      return;
+    }
 
     // ==================== POLICE CHIEF CRIME & PATROL TELEMETRY ====================
     if (isPolice) {
@@ -1928,7 +2420,7 @@ class GameUI {
                 <div class="insp-row"><span>Corrupt Gross / Net:</span> <strong style="color:#c084fc;">+$${info.corruptIncome.toLocaleString()} (+$${netCorruptLoan.toLocaleString()}/mo)</strong></div>
                 <div style="font-size:9.5px;color:#94a3b8;margin-top:6px;">Buy with 20% Down or Full Cash:</div>
                 <div style="display:flex;gap:6px;margin-top:4px;">
-                  <button id="btn-map-buy-good" class="cyber-btn small primary ${!canAffordLoan ? 'unaffordable' : ''}" style="flex:1;">🟢 GOOD ($${info.downPayment.toLocaleString()})</button>
+                  <button id="btn-map-buy-good" class="cyber-btn small primary ${!canAffordLoan ? 'unaffordable' : ''}" style="flex:1;">🟢 MORAL ($${info.downPayment.toLocaleString()})</button>
                   <button id="btn-map-buy-corrupt" class="cyber-btn small corrupt-purple ${!canAffordLoan ? 'unaffordable' : ''}" style="flex:1;">🟣 CORRUPT ($${info.downPayment.toLocaleString()})</button>
                 </div>
                 <div style="display:flex;gap:6px;margin-top:5px;">
@@ -1992,17 +2484,17 @@ class GameUI {
             <div class="insp-row"><span>Local Customers:</span> <strong>${b.pop} Residents</strong></div>
             <div class="insp-row"><span>Neighborhood Morale:</span> <strong>${tile.morale}%</strong></div>
             <div style="font-size:10px;color:#94a3b8;margin-top:6px;">Residential zones cannot be purchased, but higher nearby population & morale boost your Commercial demand.</div>
+            <button id="btn-insp-walk-here" class="cyber-btn small" style="width:100%;margin-top:8px;">🚶 WALK TO THIS BUILDING</button>
           `;
         } else {
           title = def ? def.name : b.id;
+          const isRoadTile = this.world.isRoadSurface(tile);
           html += `
             <div class="insp-row"><span>Facility:</span> <strong>${title}</strong></div>
             <div class="insp-row"><span>Local Morale:</span> <strong>${tile.morale}%</strong></div>
             <div class="insp-row"><span>Air Pollution:</span> <strong>${tile.pollution}%</strong></div>
+            <button id="btn-insp-walk-here" class="cyber-btn small" style="width:100%;margin-top:8px;">${isRoadTile ? '🚶 WALK ON THIS STREET' : '🚶 WALK TO THIS BUILDING'}</button>
           `;
-          if (!this.world.isRoadSurface(tile)) {
-            html += `<button id="btn-insp-walk-here" class="cyber-btn small" style="width:100%;margin-top:8px;">🚶 WALK TO THIS BUILDING</button>`;
-          }
         }
       } else {
         html += `
@@ -2264,6 +2756,19 @@ class GameUI {
     this.updateHUD();
   }
 
+  // Jan 1 of Odd Years (Police Chief, ONLY when running for Mayor): Pause, enter Police HQ Desk, and open Main campaign options
+  handleOddYearPolicePrompt() {
+    this.world.speed = 0;
+    this.syncSpeedButtons();
+    if (window.cyberAudio) window.cyberAudio.playUpgrade();
+
+    this.streetView.indoorMayorX = 0.56;
+    this.streetView.indoorSpawnDir = 'L';
+    this.setGameMode('indoor');
+    this.streetView.openPoliceHQCommandModal('main', true);
+    this.updateHUD();
+  }
+
   // Jan 1 of Even Years: Display official election results & handle role transitions on Mayor defeat or victory
   openElectionResultModal(result) {
     this.world.speed = 0;
@@ -2312,7 +2817,9 @@ class GameUI {
         if (titleEl) {
           titleEl.textContent = isResign
             ? `🏛 MAYOR ${result.mayorName.toUpperCase()} STEPPED DOWN`
-            : `🗳 ELECTION DEFEAT — NEW MAYOR ELECTED`;
+            : (result.mayorBarredByImpeachment
+              ? `⚖ BARRED BY IMPEACHMENT — NEW MAYOR ELECTED`
+              : `🗳 ELECTION DEFEAT — NEW MAYOR ELECTED`);
         }
         if (subEl) {
           subEl.textContent = isResign
@@ -2339,18 +2846,46 @@ class GameUI {
         actionsEl.innerHTML = `
           <button id="btn-election-switch-bm" class="cyber-btn accent">💼 CONTINUE AS BUSINESS MAN (PLAY NOW)</button>
           <button id="btn-election-switch-police" class="cyber-btn primary">🚓 CONTINUE AS POLICE CHIEF (PLAY NOW)</button>
-          <button class="cyber-btn" disabled style="opacity:0.5;cursor:not-allowed;">📰 CONTINUE AS JOURNALIST (COMING SOON)</button>
+          <button id="btn-election-switch-journalist" class="cyber-btn primary" style="border-color:#22d3ee;color:#cffafe;">📰 CONTINUE AS JOURNALIST (PLAY NOW)</button>
         `;
-        document.getElementById('btn-election-switch-police')?.addEventListener('click', () => {
+        const keptPlayerName = result.mayorName || this.world.mayorName || 'Charles';
+        document.getElementById('btn-election-switch-journalist')?.addEventListener('click', () => {
           if (window.cyberAudio) window.cyberAudio.playUpgrade();
           modal.classList.add('hidden');
-          this.world.playerRole = 'police';
+          this.world.playerRole = 'journalist';
+          this.world.journalistName = keptPlayerName;
           this.world.mayorName = result.newAiName || 'Victoria';
           this.world.aiMayorAlignment = result.newAiAlign || (Math.random() < 0.5 ? 'good' : 'corrupt');
           this.world.activeCampaignOptions = {};
           this.world.paidThisMonth = {};
           this.world.campaignMonthsActive = {};
-          this.world.resetPoliceChiefState();
+          if (!this.world.hasPlayedJournalistBefore) {
+            this.world.resetJournalistState();
+          }
+          this.world.hasPlayedJournalistBefore = true;
+          this.world.recalculateAll();
+          const hq = this.world.findNewsHQ();
+          if (hq) this.renderer.centerCameraOn(hq.cx, hq.cy);
+          this.streetView.syncFromNewsHQ();
+          this.setGameMode('street');
+          this.world.speed = 1;
+          this.syncSpeedButtons();
+          this.updateHUD();
+        });
+        document.getElementById('btn-election-switch-police')?.addEventListener('click', () => {
+          if (window.cyberAudio) window.cyberAudio.playUpgrade();
+          modal.classList.add('hidden');
+          this.world.playerRole = 'police';
+          this.world.policeChiefName = keptPlayerName;
+          this.world.mayorName = result.newAiName || 'Victoria';
+          this.world.aiMayorAlignment = result.newAiAlign || (Math.random() < 0.5 ? 'good' : 'corrupt');
+          this.world.activeCampaignOptions = {};
+          this.world.paidThisMonth = {};
+          this.world.campaignMonthsActive = {};
+          if (!this.world.hasPlayedPoliceBefore) {
+            this.world.resetPoliceChiefState();
+          }
+          this.world.hasPlayedPoliceBefore = true;
           this.world.recalculateAll();
           const hq = this.world.findPoliceChiefHQ();
           if (hq) this.renderer.centerCameraOn(hq.cx, hq.cy);
@@ -2372,8 +2907,9 @@ class GameUI {
           this.world.campaignMonthsActive = {};
           if (resumePrevious && this.world.previousPlayerBusinessState) {
             this.world.restorePlayerBusinessSnapshot();
+            this.world.businessmanName = keptPlayerName;
           } else {
-            this.world.resetBusinessEmpireForFreshStart(result.mayorName || 'Vance');
+            this.world.resetBusinessEmpireForFreshStart(keptPlayerName);
           }
           this.world.selectAICampaignOptions();
           this.world.findHomeResidence();
@@ -2434,19 +2970,28 @@ class GameUI {
         document.getElementById('btn-election-take-mayor-office')?.addEventListener('click', () => {
           if (window.cyberAudio) window.cyberAudio.playUpgrade();
           modal.classList.add('hidden');
-          // Save the player's Business Man empire so they can choose to resume it if they later lose the Mayor role
-          this.world.savePlayerBusinessSnapshot();
+          const prevRole = this.world.playerRole;
+          const newMayorName = result.mayorName || 'Vance';
+          if (prevRole === 'businessman') {
+            // Save the player's Business Man empire so they can choose to resume it if they later lose the Mayor role
+            this.world.savePlayerBusinessSnapshot();
+            // Spawn a fresh AI Business Man to operate in the city while the player governs as Mayor
+            this.world.aiBusinessmanAlignment = Math.random() < 0.5 ? 'good' : 'corrupt';
+            this.world.aiBusinessmanStance = 'neutral';
+            this.world.aiBusinessmanActivity = 'Scouting Properties';
+            this.world.resetBusinessEmpireForFreshStart(this.world.pickRandomAIMayorName(newMayorName));
+          } else if (prevRole === 'police') {
+            // Preserve the player's Police Chief progress & hand the precinct desk to a fresh AI Chief while in City Hall
+            this.world.hasPlayedPoliceBefore = true;
+            this.world.policeChiefName = this.world.pickRandomPoliceChiefName(newMayorName);
+            this.world.aiPoliceAlignment = Math.random() < 0.5 ? 'good' : 'corrupt';
+          }
           this.world.playerRole = 'mayor';
-          this.world.mayorName = result.mayorName || 'Vance';
+          this.world.mayorName = newMayorName;
           this.world.activeCampaignOptions = {};
           this.world.paidThisMonth = {};
           this.world.campaignMonthsActive = {};
           this.world.mayorStanding = null;
-          // Spawn a fresh AI Business Man to operate in the city while the player governs as Mayor
-          this.world.aiBusinessmanAlignment = Math.random() < 0.5 ? 'good' : 'corrupt';
-          this.world.aiBusinessmanStance = 'neutral';
-          this.world.aiBusinessmanActivity = 'Scouting Properties';
-          this.world.resetBusinessEmpireForFreshStart(this.world.pickRandomAIMayorName(this.world.mayorName));
           this.streetView.indoorMayorX = 0.55;
           this.setGameMode('indoor');
           this.world.speed = 1;
@@ -2463,7 +3008,7 @@ class GameUI {
         if (subEl) subEl.textContent = `JANUARY 1, ${result.year} MUNICIPAL ELECTION REPORT`;
         const summaryMsg = result.mayorWon
           ? `Incumbent Computer Mayor <strong>${result.mayorName}</strong> won re-election with <strong>${result.votePct.toFixed(1)}%</strong> of the vote.`
-          : `Incumbent Computer Mayor <strong>${result.oldMayorName}</strong> lost with <strong>${result.votePct.toFixed(1)}%</strong> of the vote! New Computer Mayor <strong>Mayor ${result.mayorName}</strong> (${result.newAiAlign === 'corrupt' ? 'Corrupt' : 'Good / Honest'}) has taken office at City Hall.`;
+          : `Incumbent Computer Mayor <strong>${result.oldMayorName}</strong> lost with <strong>${result.votePct.toFixed(1)}%</strong> of the vote! New Computer Mayor <strong>Mayor ${result.mayorName}</strong> (${result.newAiAlign === 'corrupt' ? 'Corrupt' : 'Moral'}) has taken office at City Hall.`;
 
         bodyEl.innerHTML = `
           <div style="background:rgba(15,28,54,0.92);border:1.5px solid ${voteColor};border-radius:8px;padding:14px;margin-bottom:10px;">

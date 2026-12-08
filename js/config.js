@@ -369,6 +369,21 @@ const CONFIG = {
       stroke: '#f0abfc',
       desc: 'Grand 2x2 civic headquarters with monument plaza. Enter City Hall from the street to access the full City Planning Map!'
     },
+    news_hq: {
+      id: 'news_hq',
+      category: 'civic',
+      name: 'City News Broadcast HQ (2x2)',
+      sideSign: 'CITY NEWS',
+      size: 2,
+      cost: 650,
+      upkeep: 20,
+      powerUse: 18,
+      moraleBoost: 15,
+      radius: 10,
+      color: '#38bdf8',
+      stroke: '#7dd3fc',
+      desc: '2x2 cyberpunk Broadcast Newsroom HQ. Journalists walk the streets to gather scoops & AI interviews, then return here to publish stories and bend city politics!'
+    },
 
     // EDUCATION & ENTERTAINMENT / MORALE
     school: {
@@ -508,10 +523,10 @@ const CONFIG = {
     { id: 'biz_owned', name: 'Owned', key: '3', color: '#4ade80' }
   ],
 
-  // Police Chief Configuration (Two Currencies: Credibility + Personal Funds)
+  // Police Chief Configuration (Two Currencies: Uncapped Credibility + Personal Funds)
   POLICE_CHIEF: {
     startingFunds: 5000,
-    startingCredibility: 50,
+    startingCredibility: 100,           // Uncapped Credibility currency
     monthlySalary: 1200,
     officersPerStation: 6,
     patrolRadius: 6,
@@ -528,13 +543,208 @@ const CONFIG = {
     failedStingHeatDays: 14,            // Blown Stage 3 sting sparks 2 weeks of local crime heat
     fullEffDist: 6,                     // 100% effectiveness within 6 squares of operational station
     effDecayPerTile: 0.025,             // Lowers smoothly with distance from nearest station
-    minEffectiveness: 0.25
+    minEffectiveness: 0.25,
+    // Precinct Oversight & Most Wanted Crises
+    oversightFailMonthsTrigger: 3,      // 3 consecutive Grade F months triggers City Council No-Confidence Hearing
+    oversightDefendCredCost: 200,       // Clean Chief defends record with ★ Credibility
+    oversightBribeFundsCost: 15000,     // Corrupt Chief bribes councilors with $ Funds
+    mostWantedCrimeThreshold: 45,       // Spawn Most Wanted Syndicate boss case when city crime > 45%
+    corruptionCrimeSurgePct: 0.20,      // +20% citywide crime when corruption reports leak/fail
+    corruptionCrimeSurgeMonths: 6,
+    bmCorruptFailureLossPct: 0.15,      // -15% Business Man income for 6 months on corrupt failures/exposures
+    bmCorruptFailureLossMonths: 6
+  },
+
+  // Police Chief Precinct Upgrades (Single-Currency: Buy with ★ Credibility OR $ Personal Funds)
+  POLICE_UPGRADES: {
+    interceptorCruisers: {
+      id: 'interceptorCruisers',
+      name: 'Interceptor Patrol Cruisers',
+      credCost: 300,
+      cashCost: 18000,
+      patrolSpeedBonus: 1.5,            // +1.5 tiles/day patrol loop speed
+      desc: 'Upgrades patrol fleet speed (+1.5 tiles/day) so beats cover wider city loops inside 7 days.'
+    },
+    forensicsLab: {
+      id: 'forensicsLab',
+      name: 'Cyber-Forensics Lab',
+      credCost: 400,
+      cashCost: 24000,
+      stageDaysReduction: 1,            // -1 field day per detective stage ([4,5,5] -> [3,4,4])
+      desc: 'Cuts detective field turnaround by 1 day per case stage across all precincts.'
+    },
+    dispatchGrid: {
+      id: 'dispatchGrid',
+      name: 'Citywide Dispatch Grid',
+      credCost: 500,
+      cashCost: 30000,
+      fullEffDistBonus: 3,              // +3 tiles full-effectiveness radius (6 -> 9)
+      desc: 'Expands 100% precinct effectiveness radius by +3 city squares around every operational station.'
+    }
+  },
+
+  // Police Chief Inter-Role Influence (Exclusively Credibility OR Exclusively Personal Funds)
+  POLICE_INFLUENCE: {
+    actionCooldownMonths: 6,            // Shared 6-month cooldown on Investigate / Plant Evidence per target
+    plantBackfireChance: 0.20,          // 20% chance Plant Evidence leaks -> +20% citywide crime + -40 ★
+    lobbyFailMomentum: 0.05,            // +5% cumulative lobby chance per failed attempt (resets on build)
+    // Mayor Tab — Clean (Credibility ONLY)
+    endorseMayor: { credMonthly: 120, voteBonus: 5, lobbyBonus: 0.10, monthlyGrant: 500 },
+    lobbyStationCred: { credCost: 1000, baseChance: 0.10, sameAlignMult: 3 },
+    investigateMayor: { credCost: 250, badPressMonths: 6, votePenalty: 15, impeachIneligibleChance: 0.20 },
+    // Mayor Tab — Corrupt (Personal Funds ONLY)
+    buryCityHallTips: { monthlyIncome: 2500 },
+    lobbyStationFunds: { cashCost: 50000, baseChance: 0.10, sameAlignMult: 3 },
+    plantEvidenceMayor: { cashCost: 15000, badPressMonths: 6, votePenalty: 15, impeachIneligibleChance: 0.20 },
+    // Business Man Tab — Clean (Credibility ONLY)
+    commercialEscorts: { credMonthly: 80, profitBoostPct: 0.12, commPatrolBonus: 0.15, gradeASRebateCred: 20 },
+    investigateBusiness: { credCost: 180, profitLossMonths: 6, profitLossPct: 0.20, finePerBiz: 3000, shutdownChance: 0.35 },
+    // Business Man Tab — Corrupt (Personal Funds ONLY)
+    protectionPact: { baseMonthlyIncome: 2000, perCorruptBizIncome: 400 },
+    plantEvidenceBusiness: { cashCost: 12000, profitLossMonths: 6, profitLossPct: 0.20, finePerBiz: 3000, shutdownChance: 0.35, maxTargets: 4 },
+    // Mayor Anti-Police-Chief No-Confidence Vote
+    mayorNoConfidence: { cityCost: 6000, cooldownMonths: 12, baseSuccessChance: 0.30 }
   },
 
   POLICE_OVERLAYS: [
     { id: 'crime', name: 'Crime & Dispatch Map', key: '1', color: '#f43f5e' },
     { id: 'patrols', name: 'Patrol Coverage (7d)', key: '2', color: '#38bdf8' },
     { id: 'investigations', name: 'Investigations & Crackdowns', key: '3', color: '#c084fc' }
+  ],
+
+  // Wild Card Journalist Configuration (Street-First Reporting + Carry-Over Pivots + 3x Media Mogul Kingmaker)
+  JOURNALIST: {
+    startingFunds: 2500,
+    startingTrust: 100,                 // Uncapped Trust (★) currency
+    monthlyStipend: 800,
+    maxNotebookLeads: 5,
+    editionCooldownDays: 10,
+    // Career Carry-Over Pivot Thresholds
+    pivotChiefTrust: 10000,             // 10,000 ★ Trust -> Apply to become Police Chief (carries Trust -> Credibility!)
+    pivotBizCash: 500000,               // $500,000 Cash -> Become Business Man (carries full Cash!)
+    // Media Mogul / Paragon Unlock Thresholds (3x pivot thresholds!)
+    mogulTrust: 30000,                  // 3x 10,000 ★ = 30,000 ★ Trust (Paragon of the Community)
+    mogulCash: 1500000,                 // 3x $500,000 = $1,500,000 Cash (Shadow Media Mogul)
+    // 3 Newsroom Network Growth Tiers (Single-Currency: Buy with ★ Trust OR $ Cash)
+    networkTiers: [
+      { tier: 1, name: 'Street Freelancer Desk', trustMult: 1.0, cashMult: 1.0, credCost: 0, cashCost: 0 },
+      { tier: 2, name: 'City Gazette Bureau', trustMult: 1.8, cashMult: 1.8, credCost: 2200, cashCost: 85000 },
+      { tier: 3, name: 'Cyber Holo-News Network', trustMult: 3.0, cashMult: 3.0, credCost: 6500, cashCost: 240000 }
+    ],
+    // Multi-Hotspot Funnel Investigative Story Chains & Non-Compounding Base % Stacking
+    storyImpactStep: 0.03,              // ±3% base modifier per published story (additive, non-compounding)
+    storyImpactCap: 0.30,               // Caps multiplier to 0.70x - 1.30x (10 stories)
+    annualMaxCarryover: 0.09,           // Yearly rollover cuts max stack to 0.91x - 1.09x (0, ±0.03, ±0.06, ±0.09)
+    maxReadyStories: 10,
+    storyBaseTrust: 260,                // Awarded ONLY on Moral publication (x Network Tier)
+    storyBaseCash: 15000,               // Awarded ONLY on Corrupt publication (x Network Tier)
+    exclusiveInterviewBaseTrust: 420,
+    exclusiveInterviewBaseCash: 25000,
+    storyStageRanges: {
+      1: [3, 5],                        // Clue 1: randomly 3 to 5 leads spread across the city
+      2: [2, 4],                        // Clue 2: randomly 2 to 4 corroborating leads
+      3: [1, 2]                         // Finish: randomly 1 or 2 final proofs to close the story
+    },
+    storyBeats: {
+      mayor: {
+        topic: 'mayor',
+        label: 'City Hall Beat',
+        icon: '🏛',
+        color: '#facc15',
+        titles: [
+          'Municipal Budget Trail',
+          'City Hall Zoning & Permits',
+          'Public Works Contract Review',
+          'Tax Policy & Civic Promises'
+        ],
+        steps: [
+          'Talk to local residents and civic staff about City Hall services and tax priorities.',
+          'Cross-check municipal contractor records, permits, and neighborhood feedback.',
+          'Verify the final budget & policy ledger at City Hall and key civic hubs.'
+        ],
+        stageItems: {
+          1: ['Resident Petition', 'Tax Assessment Notice', 'Utility Complaint', 'Council Flyer', 'Neighborhood Tip'],
+          2: ['Contractor Invoice', 'Zoning Permit Filing', 'Vendor Bid Sheet', 'Budget Memo'],
+          3: ['City Hall Ledger', 'Mayoral Audit File']
+        }
+      },
+      businessman: {
+        topic: 'businessman',
+        label: 'Corporate Beat',
+        icon: '💼',
+        color: '#38bdf8',
+        titles: [
+          'Corporate Margin Audit',
+          'Supply Chain & Labor Conditions',
+          'Commercial District Expansion',
+          'Factory Compliance & Profits'
+        ],
+        steps: [
+          'Gather initial workplace tips, receipts, and dockside notes across business districts.',
+          'Trace shipping manifests, smog logs, and payroll sheets across a second wave of sites.',
+          'Verify the final executive books and filings at flagship corporate holdings.'
+        ],
+        stageItems: {
+          1: ['Employee Tip', 'Storefront Receipt', 'Shift Schedule', 'Customer Report', 'Loading Dock Note'],
+          2: ['Shipping Manifest', 'Smog Sensor Log', 'Payroll Ledger', 'Supplier Contract'],
+          3: ['Executive Books', 'Corporate Tax Filing']
+        }
+      },
+      crime: {
+        topic: 'crime',
+        label: 'Precinct & Street Beat',
+        icon: '🚓',
+        color: '#f43f5e',
+        titles: [
+          'Neighborhood Patrol Response',
+          'Precinct Case-File Audit',
+          'Street Safety & Enforcement',
+          'Night-Shift Dispatch Accountability'
+        ],
+        steps: [
+          'Collect eyewitness accounts, call logs, and camera leads across street blocks.',
+          'Verify patrol gaps, cruiser logs, and street informant reports in affected sectors.',
+          'Confirm final enforcement records and case archives near Precinct HQ.'
+        ],
+        stageItems: {
+          1: ['Witness Statement', '911 Call Log', 'Alley Cam Footage', 'Shopkeeper Report', 'Street Evidence'],
+          2: ['Patrol Gap Report', 'Cruiser GPS Trace', 'Incident Blotter', 'Informant Tip'],
+          3: ['Precinct Case Archive', 'Dispatch Command Log']
+        }
+      }
+    },
+    // Story & Wild Card Influence Modifiers
+    mayorHelpVoteBonus: 10,             // +10% election vote boost for Mayor (6 mo)
+    mayorHurtVotePenalty: 15,           // -15% election vote hit on Mayor (6 mo)
+    bizHelpProfitPct: 0.15,             // +15% Business Man profit boost (6 mo)
+    bizHurtProfitPct: 0.20,             // -20% Business Man profit loss (6 mo)
+    policeHelpCrimePct: 0.15,           // -15% citywide crime (citizens cooperate with police, 6 mo)
+    policeHurtCrimePct: 0.15,           // +15% citywide crime (fearmongering & distrust, 6 mo)
+    // Costs for direct Newsroom Influence Actions (Clean ★ Trust ONLY vs Corrupt $ Cash ONLY)
+    mayorSpotlightCost: 300,
+    mayorExposeCost: 450,
+    mayorPuffIncomeMonthly: 3000,
+    mayorHitPieceCost: 18000,
+    bizFeatureCost: 250,
+    bizWatchdogCost: 400,
+    bizGreenwashIncomeMonthly: 3500,    // Halves corrupt factory pollution morale penalty!
+    bizSmearCost: 15000,
+    policeProfileCost: 250,
+    policeAccountabilityCost: 400,
+    policeFearmongerBurstCash: 18000,   // Big ad payout + spikes crime panic!
+    policeBuryScandalIncomeMonthly: 2500,
+    // Media Mogul Shadow Kingmaker Directives (Always visible, greyed out until 30k ★ OR $1.5M!)
+    kingmakerMayorTrustCost: 2500,
+    kingmakerMayorCashCost: 100000,
+    kingmakerChiefTrustCost: 2000,
+    kingmakerChiefCashCost: 80000,
+    kingmakerCooldownMonths: 12
+  },
+
+  JOURNALIST_OVERLAYS: [
+    { id: 'beat_mayor', name: 'City Hall Beat', key: '1', color: '#facc15' },
+    { id: 'beat_businessman', name: 'Corporate Beat', key: '2', color: '#38bdf8' },
+    { id: 'beat_crime', name: 'Precinct & Street Beat', key: '3', color: '#f43f5e' }
   ]
 };
 
