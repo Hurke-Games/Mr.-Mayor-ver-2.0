@@ -7,6 +7,74 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <!-- Self-Contained 0-100% Loading Screen (renders immediately before heavy scripts/sprites download) -->
+  <div id="game-loading-overlay">
+    <style>
+      #game-loading-overlay {
+        position: fixed; inset: 0; z-index: 9999;
+        background: radial-gradient(circle at 50% 42%, #0c1d3d 0%, #040914 75%);
+        display: flex; align-items: center; justify-content: center;
+        font-family: "Segoe UI", system-ui, sans-serif; color: #e2e8f0;
+        transition: opacity 0.35s ease;
+      }
+      #game-loading-overlay.fade-out { opacity: 0; pointer-events: none; }
+      #game-loading-overlay.hidden { display: none; }
+      .load-box {
+        width: min(460px, 88vw); padding: 28px 26px; border-radius: 12px;
+        background: rgba(8, 18, 38, 0.94); border: 1.5px solid rgba(56, 189, 248, 0.55);
+        box-shadow: 0 0 40px rgba(56, 189, 248, 0.2); text-align: center;
+      }
+      .load-badge {
+        display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: 2px;
+        color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.45);
+        padding: 3px 10px; border-radius: 999px; margin-bottom: 10px;
+      }
+      .load-title { margin: 0 0 6px; font-size: 22px; font-weight: 800; letter-spacing: 2px; color: #fff; }
+      .load-status { font-size: 12px; color: #94a3b8; margin-bottom: 14px; min-height: 18px; }
+      .load-bar-row { display: flex; align-items: center; gap: 12px; }
+      .load-track {
+        flex: 1; height: 14px; border-radius: 999px; overflow: hidden;
+        background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(56, 189, 248, 0.4);
+      }
+      .load-fill {
+        width: 0%; height: 100%; border-radius: 999px;
+        background: linear-gradient(90deg, #0ea5e9, #00f5d4);
+        box-shadow: 0 0 12px rgba(0, 245, 212, 0.65);
+        transition: width 0.12s ease-out;
+      }
+      .load-pct { min-width: 46px; text-align: right; font-size: 14px; font-weight: 800; color: #00f5d4; font-family: Consolas, monospace; }
+    </style>
+    <div class="load-box">
+      <div class="load-badge">METROPOLIS ENGINE // INITIALIZING</div>
+      <h1 class="load-title">METROVALE</h1>
+      <div id="game-load-status" class="load-status">Loading game scripts...</div>
+      <div class="load-bar-row">
+        <div class="load-track"><div id="game-load-fill" class="load-fill"></div></div>
+        <div id="game-load-pct" class="load-pct">0%</div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var maxPct = 0, loadedScripts = 0, totalScripts = 10;
+        window.__setGameLoadProgress = function (pct, msg) {
+          var p = Math.max(maxPct, Math.min(100, Math.round(pct || 0)));
+          maxPct = p;
+          var fill = document.getElementById('game-load-fill');
+          var txt = document.getElementById('game-load-pct');
+          var st = document.getElementById('game-load-status');
+          if (fill) fill.style.width = p + '%';
+          if (txt) txt.textContent = p + '%';
+          if (st && msg) st.textContent = msg;
+        };
+        window.__onScriptLoaded = function (label) {
+          loadedScripts++;
+          var pct = Math.min(15, Math.round((loadedScripts / totalScripts) * 15));
+          window.__setGameLoadProgress(pct, 'Loading module: ' + label + '...');
+        };
+      })();
+    </script>
+  </div>
+
   <!-- Shared Fullscreen Canvas (Renders 2D Isometric City Map OR 2D Side-Scrolling Street Exploration) -->
   <canvas id="game-canvas"></canvas>
   <div class="scanlines"></div>
@@ -51,6 +119,9 @@
       <button id="btn-indoor-exit-street" class="street-mini-btn accent hidden" title="Step out onto the Street">🚶 EXIT TO STREET</button>
       <button id="btn-street-enter-hall" class="street-mini-btn primary" title="Enter City Hall / Mayor's Office">🏛 MAYOR'S OFFICE</button>
     </div>
+
+    <!-- Top-Center Street View Live Notification Toast (Scoops, Interviews & Alerts) -->
+    <div id="street-toast-banner" class="street-toast-banner hidden"></div>
 
     <!-- Bottom-Left Coloring-Book Mayor Portrait & Status Card -->
     <div id="street-mayor-card">
@@ -133,7 +204,7 @@
 
   <!-- Business Man Home Coffee-Table Tablet Modal (Run for Mayor & Campaign Options) -->
   <div id="bm-tablet-modal" class="modal-overlay hidden">
-    <div class="start-menu-box" style="width:min(760px, 95vw);max-height:88vh;overflow-y:auto;">
+    <div class="start-menu-box influence-modal-box">
       <div class="cyber-badge" style="border-color:#38bdf8;color:#7dd3fc;">EXECUTIVE TABLET // PERSONAL TERMINAL</div>
       <h2 id="bm-tablet-title" style="color:#fff;margin-bottom:4px;">EXECUTIVE TABLET</h2>
       <p id="bm-tablet-subtitle" style="font-size:11px;color:#7dd3fc;margin-bottom:14px;">MAYORAL CAMPAIGN FILING & EXECUTIVE ACTIONS</p>
@@ -146,13 +217,52 @@
 
   <!-- Mayor's Office Desk Community & Commerce Terminal Modal -->
   <div id="mayor-community-modal" class="modal-overlay hidden">
-    <div class="start-menu-box" style="width:min(780px, 95vw);max-height:88vh;overflow-y:auto;">
+    <div class="start-menu-box influence-modal-box">
       <div class="cyber-badge" style="border-color:#38bdf8;color:#7dd3fc;">MAYOR'S DESK // COMMUNITY & COMMERCE TERMINAL</div>
       <h2 id="mayor-community-title" style="color:#fff;margin-bottom:4px;">MAYOR'S COMMUNITY MENU</h2>
       <p id="mayor-community-subtitle" style="font-size:11px;color:#7dd3fc;margin-bottom:14px;">EXECUTIVE GOVERNANCE, COMMERCE POLICY & RETIREMENT</p>
       <div id="mayor-community-body" style="text-align:left;margin-bottom:16px;"></div>
       <div style="display:flex;gap:10px;">
         <button id="btn-close-mayor-community" class="cyber-btn primary" style="flex:1;">✓ CLOSE DESK TERMINAL</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Police HQ Chief's Desk Intermediary Command & Inter-Role Influence Modal (4 Tabs: MAIN, MAYOR, BUSINESS MAN, JOURNALIST) -->
+  <div id="police-hq-command-modal" class="modal-overlay hidden">
+    <div class="start-menu-box influence-modal-box">
+      <div class="cyber-badge" style="border-color:#60a5fa;color:#93c5fd;">POLICE HQ // CHIEF'S COMMAND &amp; INTER-ROLE INFLUENCE TERMINAL</div>
+      <h2 id="police-hq-command-title" style="color:#fff;margin-bottom:4px;">POLICE CHIEF COMMAND MENU</h2>
+      <p id="police-hq-command-subtitle" style="font-size:11px;color:#7dd3fc;margin-bottom:12px;">EXCLUSIVELY CREDIBILITY (CLEAN) OR EXCLUSIVELY PERSONAL FUNDS (CORRUPT) • RUN FOR MAYOR &amp; INFLUENCE CITY HALL / COMMERCE</p>
+      <div id="police-hq-command-body" style="text-align:left;margin-bottom:14px;"></div>
+      <div style="display:flex;gap:10px;">
+        <button id="btn-close-police-hq-command" class="cyber-btn primary" style="flex:1;">✓ CLOSE COMMAND TERMINAL</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Newsroom HQ Editor-in-Chief Command & Wild Card Influence Modal (4 Tabs: EDITION & PIVOTS, MAYOR, BUSINESS MAN, POLICE) -->
+  <div id="newsroom-command-modal" class="modal-overlay hidden">
+    <div class="start-menu-box influence-modal-box">
+      <div id="newsroom-command-badge" class="cyber-badge" style="border-color:#38bdf8;color:#7dd3fc;">CITY NEWS // BROADCAST NEWSROOM &amp; WILD CARD TERMINAL</div>
+      <h2 id="newsroom-command-title" style="color:#fff;margin-bottom:4px;">EDITOR-IN-CHIEF COMMAND DESK</h2>
+      <p id="newsroom-command-subtitle" style="font-size:11px;color:#7dd3fc;margin-bottom:12px;">PUBLISH STREET SCOOPS • BEND MAYOR, COMMERCE &amp; POLICE • PIVOT AT $500K / 10K ★ OR BECOME MEDIA MOGUL AT 3×</p>
+      <div id="newsroom-command-body" style="text-align:left;margin-bottom:14px;"></div>
+      <div style="display:flex;gap:10px;">
+        <button id="btn-close-newsroom-command" class="cyber-btn primary" style="flex:1;">✓ CLOSE NEWSROOM TERMINAL</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Journalist 3-Round Sequential Street Interview Modal (Once Per Year Per AI Leader — No Tabs) -->
+  <div id="journalist-interview-modal" class="modal-overlay hidden">
+    <div class="start-menu-box" style="width:min(780px, 95vw);max-height:92vh;overflow:hidden;">
+      <div id="journalist-interview-badge" class="cyber-badge" style="border-color:#38bdf8;color:#7dd3fc;">STREET INTERVIEW // LIVE MIC</div>
+      <h2 id="journalist-interview-title" style="color:#fff;margin-bottom:4px;">STREET INTERVIEW</h2>
+      <p id="journalist-interview-subtitle" style="font-size:11px;color:#7dd3fc;margin-bottom:12px;">3-ROUND INVESTIGATIVE EXCHANGE • ONCE PER YEAR PER OFFICIAL</p>
+      <div id="journalist-interview-body" style="text-align:left;margin-bottom:12px;"></div>
+      <div style="display:flex;gap:10px;">
+        <button id="btn-close-journalist-interview" class="cyber-btn primary" style="flex:1;">✕ END INTERVIEW</button>
       </div>
     </div>
   </div>
@@ -323,6 +433,33 @@
         </button>
       </div>
 
+      <!-- Journalist Press Map Top HUD Group -->
+      <div id="journalist-top-hud-stats" class="hud-group hidden">
+        <div class="hud-stat">
+          <span class="hud-label">REPORTER</span>
+          <span id="jour-hud-name" class="hud-value" style="color:#7dd3fc;">SLOANE</span>
+        </div>
+        <div class="hud-stat" title="Public Trust — earned by honest Moral reporting">
+          <span class="hud-label">PUBLIC TRUST</span>
+          <span id="jour-hud-trust" class="hud-value" style="color:#38bdf8;">★ 100</span>
+        </div>
+        <div class="hud-stat" title="Cash War Chest — earned by Corrupt spin & cover-ups">
+          <span class="hud-label">CASH WAR CHEST</span>
+          <span id="jour-hud-cash" class="hud-value money">$2,500</span>
+        </div>
+        <div class="hud-stat" title="Network Reach & Publishing Payout Multiplier">
+          <span class="hud-label">NETWORK</span>
+          <span id="jour-hud-network" class="hud-value" style="color:#fde047;">T1 (1.0×)</span>
+        </div>
+        <div class="hud-stat" title="Completed 3-Clue Stories & Exclusive Interviews Ready to Publish">
+          <span class="hud-label">READY STORIES</span>
+          <span id="jour-hud-ready" class="hud-value" style="color:#4ade80;">0 READY</span>
+        </div>
+        <button id="btn-jour-hud-newsroom" class="cyber-btn small primary" title="Open Newsroom HQ to publish completed stories">
+          📰 NEWSROOM (0)
+        </button>
+      </div>
+
       <div class="hud-group">
         <!-- Prominent Button to Leave City Hall / Portfolio Map and Walk the Streets -->
         <button id="btn-exit-city-hall" class="cyber-btn small accent" title="Return to street exploration!">
@@ -337,8 +474,8 @@
           <span class="hud-label">WATER SUPPLY</span>
           <span id="hud-water" class="hud-value" style="font-size:13px;color:#38bdf8;">100% 💧</span>
         </div>
-        <div class="hud-stat">
-          <span class="hud-label">MORALE</span>
+        <div id="mayor-top-hud-morale" class="hud-stat">
+          <span id="hud-morale-label" class="hud-label">MORALE</span>
           <span id="hud-morale" class="hud-value" style="font-size:14px;color:#e879f9;">85%</span>
         </div>
 
@@ -420,7 +557,7 @@
       <div id="business-map-summary-card" class="holo-card hidden">
         <div class="card-title">
           <span>💼 REAL ESTATE & PORTFOLIO</span>
-          <span id="bm-map-mayor-type" style="color:#4ade80;">GOOD MAYOR</span>
+          <span id="bm-map-mayor-type" style="color:#4ade80;">MORAL MAYOR</span>
         </div>
         <div class="insp-row">
           <span>Cash On Hand:</span>
@@ -515,6 +652,37 @@
         <div id="police-crackdowns-list" style="max-height:76px;overflow-y:auto;border-top:1px solid rgba(74,222,128,0.2);padding-top:3px;"></div>
       </div>
 
+      <!-- Journalist Press Assignment Desk Card (shown in 2D Map when playing as Journalist) -->
+      <div id="journalist-map-desk-card" class="holo-card hidden">
+        <div class="card-title">
+          <span>📰 PRESS DESK</span>
+          <span id="jour-map-tier-label" style="color:#7dd3fc;">TIER 1</span>
+        </div>
+        <div class="insp-row">
+          <span>Public Trust (Moral):</span>
+          <strong id="jour-map-trust" style="color:#38bdf8;font-size:13px;">★ 100</strong>
+        </div>
+        <div class="insp-row">
+          <span>Cash War Chest (Corrupt):</span>
+          <strong id="jour-map-cash" style="color:#4ade80;font-size:13px;">$2,500</strong>
+        </div>
+        <div class="insp-row">
+          <span>Media Mogul Progress:</span>
+          <strong id="jour-map-mogul" style="color:#fde047;">0%</strong>
+        </div>
+
+        <div style="margin-top:7px;padding-top:6px;border-top:1px solid rgba(56,189,248,0.22);">
+          <div style="font-size:9.5px;color:#7dd3fc;margin-bottom:4px;font-weight:700;letter-spacing:0.6px;">COVERAGE MOMENTUM (DIRECTION):</div>
+          <div class="insp-row"><span>🏛 Mayor Standing:</span> <strong id="jour-trend-mayor" style="color:#94a3b8;">— STEADY</strong></div>
+          <div class="insp-row"><span>💼 Business Momentum:</span> <strong id="jour-trend-biz" style="color:#94a3b8;">— STEADY</strong></div>
+          <div class="insp-row"><span>🚓 Street Crime Trend:</span> <strong id="jour-trend-crime" style="color:#94a3b8;">— STEADY</strong></div>
+        </div>
+
+        <button id="btn-jour-map-open-newsroom" class="cyber-btn small accent" style="width:100%;margin-top:8px;">
+          📰 NEWSROOM PUBLISHING DESK (0 READY)
+        </button>
+      </div>
+
       <div class="holo-card">
         <div class="card-title">
           <span>SECTOR TELEMETRY</span>
@@ -552,6 +720,11 @@
 
     <!-- SMALL HOVER SQUARE COORDINATE POPUP (x1,y1 bottom-left to x56,y56 top-right) -->
     <div id="hover-square-popup" class="hover-square-popup hidden">(x1,y1)</div>
+
+    <!-- DOUBLE-CLICK FAST TRAVEL POPUP (All 4 Play Modes on 2D City Map) -->
+    <div id="map-jump-popup" class="map-jump-popup hidden">
+      <button type="button" id="btn-map-jump-confirm" class="cyber-btn small primary">🚶 Jump to location</button>
+    </div>
 
     <!-- POLICE CHIEF PATROL BEAT WAYPOINT BUILDER BAR (Station -> Road Waypoints -> Same Station) -->
     <div id="police-beat-builder-bar" class="police-beat-builder-bar hidden">
@@ -605,7 +778,7 @@
           <span class="role-tab-icon">📰</span>
           <div class="role-tab-text">
             <span class="role-tab-title">Start as Journalist</span>
-            <span class="role-tab-sub">Coming Soon</span>
+            <span class="role-tab-sub">Wild Card &amp; Kingmaker</span>
           </div>
         </button>
       </div>
@@ -614,9 +787,9 @@
       <div class="start-role-content">
         <!-- TAB 1: PLAY AS MAYOR (Default Selected) -->
         <div id="role-panel-mayor" class="role-tab-panel">
-          <div class="cyber-badge">CITY HALL & STREET EXPLORATION SIMULATION</div>
+          <div class="cyber-badge">CITY HALL &amp; STREET EXPLORATION • 3 ACTIVE AI RIVALS</div>
           <h1 id="start-menu-title" class="game-title">MAYOR CHARLES</h1>
-          <p class="game-subtitle">2D CITY PLANNING MAP + 2.5D SIDE-SCROLLING STREET EXPLORATION</p>
+          <p class="game-subtitle">BUILD &amp; GOVERN METROVALE WHILE AI BUSINESS MAN, AI POLICE CHIEF &amp; AI JOURNALIST PLAY THE CITY</p>
 
           <div class="mayor-name-setup">
             <label for="input-mayor-name" class="mayor-name-label">NAME YOUR MAYOR:</label>
@@ -624,31 +797,43 @@
           </div>
 
           <div class="mayor-name-setup" style="margin-top:-6px;">
-            <label for="input-ai-bm-name" class="mayor-name-label">AI BUSINESS MAN NAME:</label>
-            <input id="input-ai-bm-name" class="mayor-name-input" type="text" value="Vance" maxlength="22" placeholder="Enter Business Man Name..." />
-          </div>
-
-          <div class="mayor-name-setup" style="margin-top:-6px;">
-            <label for="select-ai-bm-type" class="mayor-name-label">AI BUSINESS MAN ALIGNMENT:</label>
+            <label for="select-ai-bm-type" class="mayor-name-label">AI BUSINESS MAN:</label>
             <select id="select-ai-bm-type" class="mayor-name-input" style="width:210px;cursor:pointer;">
               <option value="random" selected>Random Disposition</option>
-              <option value="good">Good / Ethical Business Man</option>
+              <option value="good">Moral Business Man</option>
               <option value="corrupt">Corrupt Business Man</option>
             </select>
           </div>
 
+          <div class="mayor-name-setup" style="margin-top:-6px;">
+            <label for="select-mayor-ai-police" class="mayor-name-label">AI POLICE CHIEF:</label>
+            <select id="select-mayor-ai-police" class="mayor-name-input" style="width:210px;cursor:pointer;">
+              <option value="random" selected>Random Disposition</option>
+              <option value="good">Moral Police Chief</option>
+              <option value="corrupt">Corrupt Police Chief</option>
+            </select>
+          </div>
+
+          <div class="mayor-name-setup" style="margin-top:-6px;">
+            <label for="select-mayor-ai-journalist" class="mayor-name-label">AI JOURNALIST:</label>
+            <select id="select-mayor-ai-journalist" class="mayor-name-input" style="width:210px;cursor:pointer;">
+              <option value="random" selected>Random Disposition</option>
+              <option value="good">Moral Journalist</option>
+              <option value="corrupt">Corrupt Journalist</option>
+            </select>
+          </div>
+
           <div class="menu-btn-stack">
-            <button id="btn-start-street-showcase" class="cyber-btn accent">🚶 WALK THE STREETS OF METROVALE (SHOWCASE)</button>
-            <button id="btn-start-new" class="cyber-btn primary">▶ START NEW CITY ($5,000 STARTING CASH)</button>
-            <button id="btn-start-showcase" class="cyber-btn">🏛 OPEN CITY HALL MAP (SHOWCASE METROPOLIS)</button>
+            <button id="btn-start-street-showcase" class="cyber-btn accent">🚶 START IN METROVALE (3 AI PLAYERS)</button>
+            <button id="btn-start-new" class="cyber-btn primary">▶ START NEW CITY ($5,000 • 3 AI PLAYERS)</button>
           </div>
         </div>
 
         <!-- TAB 2: PLAY AS BUSINESS MAN -->
         <div id="role-panel-businessman" class="role-tab-panel hidden">
-          <div class="cyber-badge" style="border-color:#fbbf24;color:#fde047;">PRIVATE ENTERPRISE & REAL ESTATE TYCOON</div>
+          <div class="cyber-badge" style="border-color:#fbbf24;color:#fde047;">PRIVATE ENTERPRISE • 3 ACTIVE AI RIVALS</div>
           <h1 id="start-businessman-title" class="game-title" style="color:#fde047;">EXECUTIVE VANCE</h1>
-          <p class="game-subtitle">BUY COMMERCIAL & INDUSTRIAL ZONES • BUILD AN HONEST OR CORRUPT EMPIRE WHILE AI MAYOR CHARLES RUNS CITY HALL</p>
+          <p class="game-subtitle">BUILD A MORAL OR CORRUPT EMPIRE WHILE AI MAYOR, AI POLICE CHIEF &amp; AI JOURNALIST PLAY THE CITY</p>
 
           <div class="mayor-name-setup">
             <label for="input-businessman-name" class="mayor-name-label">NAME YOUR BUSINESS MAN:</label>
@@ -656,25 +841,43 @@
           </div>
 
           <div class="mayor-name-setup" style="margin-top:-6px;">
-            <label for="select-ai-mayor-type" class="mayor-name-label">COMPUTER MAYOR ALIGNMENT:</label>
+            <label for="select-ai-mayor-type" class="mayor-name-label">AI MAYOR:</label>
             <select id="select-ai-mayor-type" class="mayor-name-input" style="width:210px;cursor:pointer;">
               <option value="random" selected>Random Disposition</option>
-              <option value="good">Honest / Reformer Mayor (Rewards Good)</option>
-              <option value="corrupt">Corrupt Mayor (Rewards Corrupt)</option>
+              <option value="good">Moral Mayor</option>
+              <option value="corrupt">Corrupt Mayor</option>
+            </select>
+          </div>
+
+          <div class="mayor-name-setup" style="margin-top:-6px;">
+            <label for="select-bm-ai-police" class="mayor-name-label">AI POLICE CHIEF:</label>
+            <select id="select-bm-ai-police" class="mayor-name-input" style="width:210px;cursor:pointer;">
+              <option value="random" selected>Random Disposition</option>
+              <option value="good">Moral Police Chief</option>
+              <option value="corrupt">Corrupt Police Chief</option>
+            </select>
+          </div>
+
+          <div class="mayor-name-setup" style="margin-top:-6px;">
+            <label for="select-bm-ai-journalist" class="mayor-name-label">AI JOURNALIST:</label>
+            <select id="select-bm-ai-journalist" class="mayor-name-input" style="width:210px;cursor:pointer;">
+              <option value="random" selected>Random Disposition</option>
+              <option value="good">Moral Journalist</option>
+              <option value="corrupt">Corrupt Journalist</option>
             </select>
           </div>
 
           <div class="menu-btn-stack">
-            <button id="btn-start-bm-showcase" class="cyber-btn accent">💼 START AT RESIDENCE IN METROVALE ($30,000 CASH)</button>
-            <button id="btn-start-bm-new" class="cyber-btn primary">🏗 START IN DEVELOPING CITY WITH AI MAYOR ($30,000 CASH)</button>
+            <button id="btn-start-bm-showcase" class="cyber-btn accent">💼 START AT RESIDENCE ($30K • 3 AI PLAYERS)</button>
+            <button id="btn-start-bm-new" class="cyber-btn primary">🏗 START IN NEW CITY ($30K • 3 AI PLAYERS)</button>
           </div>
         </div>
 
         <!-- TAB 3: PLAY AS POLICE CHIEF -->
         <div id="role-panel-police" class="role-tab-panel hidden">
-          <div class="cyber-badge" style="border-color:#60a5fa;color:#93c5fd;">PRECINCT COMMAND // LAW ENFORCEMENT & INTEL</div>
+          <div class="cyber-badge" style="border-color:#60a5fa;color:#93c5fd;">PRECINCT COMMAND • 3 ACTIVE AI RIVALS</div>
           <h1 id="start-police-title" class="game-title" style="color:#93c5fd;">CHIEF MERCER</h1>
-          <p class="game-subtitle">BALANCE 1-WEEK STREET PATROLS & DETECTIVE INVESTIGATIONS WHILE AI MAYOR & AI BUSINESS MAN RUN THE CITY</p>
+          <p class="game-subtitle">LEAD PATROLS &amp; INVESTIGATIONS WHILE AI MAYOR, AI BUSINESS MAN &amp; AI JOURNALIST PLAY THE CITY</p>
 
           <div class="mayor-name-setup">
             <label for="input-police-name" class="mayor-name-label">NAME YOUR POLICE CHIEF:</label>
@@ -682,36 +885,79 @@
           </div>
 
           <div class="mayor-name-setup" style="margin-top:-6px;">
-            <label for="select-police-ai-mayor" class="mayor-name-label">AI MAYOR ALIGNMENT:</label>
+            <label for="select-police-ai-mayor" class="mayor-name-label">AI MAYOR:</label>
             <select id="select-police-ai-mayor" class="mayor-name-input" style="width:210px;cursor:pointer;">
               <option value="random" selected>Random Disposition</option>
-              <option value="good">Honest / Reformer Mayor</option>
+              <option value="good">Moral Mayor</option>
               <option value="corrupt">Corrupt Mayor</option>
             </select>
           </div>
 
           <div class="mayor-name-setup" style="margin-top:-6px;">
-            <label for="select-police-ai-bm" class="mayor-name-label">AI BUSINESS MAN ALIGNMENT:</label>
+            <label for="select-police-ai-bm" class="mayor-name-label">AI BUSINESS MAN:</label>
             <select id="select-police-ai-bm" class="mayor-name-input" style="width:210px;cursor:pointer;">
               <option value="random" selected>Random Disposition</option>
-              <option value="good">Good / Ethical Business Man</option>
+              <option value="good">Moral Business Man</option>
               <option value="corrupt">Corrupt Business Man</option>
             </select>
           </div>
 
+          <div class="mayor-name-setup" style="margin-top:-6px;">
+            <label for="select-police-ai-journalist" class="mayor-name-label">AI JOURNALIST:</label>
+            <select id="select-police-ai-journalist" class="mayor-name-input" style="width:210px;cursor:pointer;">
+              <option value="random" selected>Random Disposition</option>
+              <option value="good">Moral Journalist</option>
+              <option value="corrupt">Corrupt Journalist</option>
+            </select>
+          </div>
+
           <div class="menu-btn-stack">
-            <button id="btn-start-police-showcase" class="cyber-btn accent">🛡 START AT PRECINCT HQ IN METROVALE (SHOWCASE)</button>
-            <button id="btn-start-police-new" class="cyber-btn primary">🏗 START IN NEW DEVELOPING CITY (AI MAYOR & BUSINESS MAN)</button>
+            <button id="btn-start-police-showcase" class="cyber-btn accent">🛡 START AT PRECINCT HQ (3 AI PLAYERS)</button>
+            <button id="btn-start-police-new" class="cyber-btn primary">🏗 START IN NEW CITY (3 AI PLAYERS)</button>
           </div>
         </div>
 
-        <!-- TAB 4: START AS JOURNALIST (Coming Soon Placeholder) -->
+        <!-- TAB 4: PLAY AS WILD CARD JOURNALIST -->
         <div id="role-panel-journalist" class="role-tab-panel hidden">
-          <div class="cyber-badge" style="border-color:#c084fc;color:#e9d5ff;">METROVALE GAZETTE // COMING SOON</div>
-          <h1 class="game-title">INVESTIGATIVE JOURNALIST</h1>
-          <p class="game-subtitle">UNCOVER SCANDALS, INTERVIEW CITIZENS & PUBLISH FRONT-PAGE EXPOSÉS</p>
-          <div style="background:rgba(15,23,42,0.8);border:1px solid #c084fc;padding:18px;margin:16px 0;font-size:13px;color:#e9d5ff;line-height:1.6;">
-            <strong>Start as Journalist</strong> is currently in development! Soon you will roam the streets with a press badge, document factory pollution or municipal kickbacks, and sway public morale through the Metrovale Gazette.
+          <div class="cyber-badge" style="border-color:#38bdf8;color:#7dd3fc;">CITY NEWS // WILD CARD • 3 ACTIVE AI RIVALS</div>
+          <h1 id="start-journalist-title" class="game-title" style="color:#7dd3fc;">REPORTER SLOANE</h1>
+          <p class="game-subtitle">WALK STREETS FOR LIVE SCOOPS &amp; SHAPE PUBLIC OPINION WHILE AI MAYOR, AI BUSINESS MAN &amp; AI POLICE CHIEF PLAY THE CITY</p>
+
+          <div class="mayor-name-setup">
+            <label for="input-journalist-name" class="mayor-name-label">NAME YOUR JOURNALIST:</label>
+            <input id="input-journalist-name" class="mayor-name-input" type="text" value="Sloane" maxlength="22" placeholder="Enter Journalist Name..." />
+          </div>
+
+          <div class="mayor-name-setup" style="margin-top:-6px;">
+            <label for="select-jour-ai-mayor" class="mayor-name-label">AI MAYOR:</label>
+            <select id="select-jour-ai-mayor" class="mayor-name-input" style="width:210px;cursor:pointer;">
+              <option value="random" selected>Random Disposition</option>
+              <option value="good">Moral Mayor</option>
+              <option value="corrupt">Corrupt Mayor</option>
+            </select>
+          </div>
+
+          <div class="mayor-name-setup" style="margin-top:-6px;">
+            <label for="select-jour-ai-bm" class="mayor-name-label">AI BUSINESS MAN:</label>
+            <select id="select-jour-ai-bm" class="mayor-name-input" style="width:210px;cursor:pointer;">
+              <option value="random" selected>Random Disposition</option>
+              <option value="good">Moral Business Man</option>
+              <option value="corrupt">Corrupt Business Man</option>
+            </select>
+          </div>
+
+          <div class="mayor-name-setup" style="margin-top:-6px;">
+            <label for="select-jour-ai-police" class="mayor-name-label">AI POLICE CHIEF:</label>
+            <select id="select-jour-ai-police" class="mayor-name-input" style="width:210px;cursor:pointer;">
+              <option value="random" selected>Random Disposition</option>
+              <option value="good">Moral Police Chief</option>
+              <option value="corrupt">Corrupt Police Chief</option>
+            </select>
+          </div>
+
+          <div class="menu-btn-stack">
+            <button id="btn-start-journalist-showcase" class="cyber-btn accent">📰 START AT NEWS HQ (3 AI PLAYERS)</button>
+            <button id="btn-start-journalist-new" class="cyber-btn primary">🏗 START IN NEW CITY (3 AI PLAYERS)</button>
           </div>
         </div>
 
@@ -784,15 +1030,15 @@
     </div>
   </div>
 
-  <script src="js/config.js"></script>
-  <script src="js/audio.js"></script>
-  <script src="js/police_cases.js"></script>
-  <script src="js/world.js"></script>
-  <script src="js/entities.js"></script>
-  <script src="js/renderer.js"></script>
-  <script src="js/assets.js"></script>
-  <script src="js/street_view.js"></script>
-  <script src="js/ui.js"></script>
-  <script src="js/main.js"></script>
+  <script src="js/config.js" onload="window.__onScriptLoaded && window.__onScriptLoaded('config')"></script>
+  <script src="js/audio.js" onload="window.__onScriptLoaded && window.__onScriptLoaded('audio')"></script>
+  <script src="js/police_cases.js" onload="window.__onScriptLoaded && window.__onScriptLoaded('police cases')"></script>
+  <script src="js/world.js" onload="window.__onScriptLoaded && window.__onScriptLoaded('world engine')"></script>
+  <script src="js/entities.js" onload="window.__onScriptLoaded && window.__onScriptLoaded('entities')"></script>
+  <script src="js/renderer.js" onload="window.__onScriptLoaded && window.__onScriptLoaded('map renderer')"></script>
+  <script src="js/assets.js" onload="window.__onScriptLoaded && window.__onScriptLoaded('sprites')"></script>
+  <script src="js/street_view.js" onload="window.__onScriptLoaded && window.__onScriptLoaded('street view')"></script>
+  <script src="js/ui.js" onload="window.__onScriptLoaded && window.__onScriptLoaded('interface')"></script>
+  <script src="js/main.js" onload="window.__onScriptLoaded && window.__onScriptLoaded('startup')"></script>
 </body>
 </html>
